@@ -4,6 +4,7 @@ from dotenv import load_dotenv
 
 BASE_DIR = Path(__file__).resolve().parent
 load_dotenv(BASE_DIR / ".env")
+(BASE_DIR / "data").mkdir(exist_ok=True)
 
 DATABASE_URL = os.getenv("DATABASE_URL", f"sqlite:///{BASE_DIR / 'data' / 'stocks.db'}")
 ANALYSIS_TTL_HOURS = float(os.getenv("ANALYSIS_TTL_HOURS", "6"))
