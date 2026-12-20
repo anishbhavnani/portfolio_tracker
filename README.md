@@ -2,6 +2,8 @@
 
 AI-powered stock portfolio tracker and analyzer. A Streamlit web app that lets users build a portfolio, analyze any stock with a multi-agent system (specialist sub-agents run in parallel where independent; a parent agent consolidates them), and get price predictions, direction signals, risk assessments, and a final BUY / SELL / SHORT / HOLD decision — with optional Telegram/WhatsApp notifications.
 
+> **How this was built:** see [docs/PROJECT_JOURNEY.md](docs/PROJECT_JOURNEY.md). It walks phase by phase from a single sequential LLM crew to a skill-driven multi-agent system, with the problems found, the design changes, the hallucination controls, and measured token reductions.
+
 ## Table of Contents
 
 - [Project Overview](#project-overview)
