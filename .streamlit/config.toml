@@ -1,3 +1,14 @@
 [theme]
 base = "light"
 primaryColor = "#2563eb"
+backgroundColor = "#f5f7fb"
+secondaryBackgroundColor = "#eef2ff"
+textColor = "#0f172a"
+font = "sans serif"
+baseRadius = "0.75rem"
+
+[client]
+toolbarMode = "minimal"
+# Never show exception messages or tracebacks in the browser (they still print in the server console).
+# Set to "full" while developing to see errors in the page.
+showErrorDetails = "none"

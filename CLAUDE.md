@@ -39,11 +39,14 @@ app.py (Streamlit pages; agent list, waves and about-page table are built from t
             │                  └─ on no-LLM / error / timeout → deterministic.ANALYSTS[name]
             └─ parent skill gets ALL sub-agent reports → LLM must end with a `DECISION: {json}` line
                  (parse_decision); if missing/invalid → deterministic.decide()
+ui.py  CSS + HTML components; every interpolated value goes through ui.esc (html.escape). Prefer `width="stretch"` over the deprecated use_container_width.
 db/  SQLAlchemy models + SQLite session (database.py), pbkdf2 auth (auth.py)
 config.py  every env var; has_llm_key()
 ```
 
-Current plan: wave 1 `fundamental ∥ market_intelligence ∥ technical` → wave 2 `risk` (it depends on all three) → parent `portfolio_strategy`.
+Current plan: wave 1 `broker_consensus ∥ fundamental ∥ market_intelligence ∥ technical` → wave 2 `risk` (depends on market/technical/fundamental) → parent `portfolio_strategy`. Broker data (`services/broker_service.py`) also feeds the composite score with weight 0.10.
+
+`collect_data` also builds `peer_review` (services/peer_review.py; reuses a fresh cached Analysis per peer, else a quick screen), `supply_chain` (services/supply_chain.py; each entry carries its `basis`), `price_levels` (services/price_plan.py) and `sources` (one provenance entry per dataset; saved in `_execution.sources`). The parent's decision gets `plan` + `levels` via `parent_agent.attach_plan`. LLM-proposed prices are only accepted within 0.4×–2.5× of the current price. Broker "buy below" / "hold until" levels are derived from each firm's target and must stay labelled as derived. Headline-parsed broker calls are unverified, must name the company, and are dropped if their target is implausible.
 
 ### Skills (`agents/skills/<name>/SKILL.md`)
 
@@ -52,7 +55,7 @@ Each skill has frontmatter fields: `name` (= folder = report key), `kind` (`sub-
 **To add an agent:** create its SKILL.md, add a `name(bundle, dep_reports)` function to `deterministic.ANALYSTS`, and add it to the parent's `depends_on`. Optionally add an icon in `app.AGENT_ICONS`.
 
 Key contracts. Keep them in sync when changing any of them:
-- **Report keys** = skill names. `Analysis.agent_reports` also stores `_execution` (waves, per-agent mode/timing, decision). Keys starting with `_` are metadata, not reports.
+- **Report keys** = skill names. `Analysis.agent_reports` also stores `_execution` (waves, per-agent mode/timing/`data` = the exact slice it received, decision). `app.render_agent_details` shows it in the Portfolio page's row-click → **Detailed analysis** dialog and on the Analyze page. Keys starting with `_` are metadata, not reports.
 - **Actions**: `analysis_engine.ACTIONS = BUY, SELL, SHORT, HOLD`. `decide_action()` thresholds are ±0.12 (matching `direction`), SHORT at ≤ −0.35, and SHORT becomes SELL above `SHORT_MAX_VOLATILITY`. The rule-based parent also vetoes SHORT when the Risk report says shorting is "not suitable". `Analysis.recommendation` stores the final action. Older rows may hold legacy strings like `BUY / ADD`.
 - **VERDICT lines**: sub-agent reports end with `VERDICT: ...`. `deterministic._dep_verdicts` reads them for the risk and parent reports.
 - **News categories**: `stock`, `industry`, `geopolitical`, `peer`, `supplier_customer`, `cross_industry`. They are used in `news_service`, `app.NEWS_CATS`, `analysis_engine` and tests.

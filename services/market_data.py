@@ -54,16 +54,3 @@ def returns_pct(rows, days: int):
         return 0.0
     a, b = rows[-1 - days]["close"], rows[-1]["close"]
     return ((b - a) / a * 100) if a else 0.0
-
-
-def peer_returns(symbol: str, peers):
-    out = []
-    for p in peers[:6]:
-        try:
-            rows, _ = fetch_1y(p)
-            if rows:
-                out.append({"symbol": p, "price": rows[-1]["close"], "ret_1m_pct": round(returns_pct(rows, 21), 2),
-                            "ret_3m_pct": round(returns_pct(rows, 63), 2), "ret_1y_pct": round(returns_pct(rows, len(rows) - 1), 2)})
-        except Exception:
-            continue
-    return out

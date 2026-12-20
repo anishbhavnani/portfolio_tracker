@@ -5,8 +5,8 @@ import datetime as dt
 from services.technical_analysis import compute_all, technical_score
 from services.market_data import returns_pct
 
-WEIGHTS = {"technical": 0.30, "news_stock": 0.20, "fundamental": 0.15, "peer": 0.10,
-           "geopolitical": 0.08, "supplier_customer": 0.07, "cross_industry": 0.05, "insider": 0.05}
+WEIGHTS = {"technical": 0.27, "news_stock": 0.18, "fundamental": 0.13, "peer": 0.09, "geopolitical": 0.07,
+           "supplier_customer": 0.06, "cross_industry": 0.05, "insider": 0.05, "broker": 0.10}  # sums to 1.0
 
 def _avg_impact(news_by_cat, cat):
     items = news_by_cat.get(cat, []) if news_by_cat else []
@@ -60,7 +60,7 @@ def decide_action(composite, technicals=None):
         return "SELL"
     return "HOLD"
 
-def build_prediction(symbol, company_name, rows, news_by_cat, insider, fundamentals, peer_rows, currency=""):
+def build_prediction(symbol, company_name, rows, news_by_cat, insider, fundamentals, peer_rows, currency="", broker=None):
     tech = compute_all(rows)
     t_score = technical_score(tech)
     peer_avg_1m = (sum(p["ret_1m_pct"] for p in peer_rows) / len(peer_rows)) if peer_rows else 0.0
@@ -76,6 +76,7 @@ def build_prediction(symbol, company_name, rows, news_by_cat, insider, fundament
         "supplier_customer": round(_avg_impact(news_by_cat, "supplier_customer"), 3),
         "cross_industry": round(_avg_impact(news_by_cat, "cross_industry"), 3),
         "insider": round((insider or {}).get("net_signal", 0.0), 3),
+        "broker": round((broker or {}).get("net_signal", 0.0), 3),
     }
     composite = sum(scores[k] * WEIGHTS[k] for k in WEIGHTS)  # -1..1
     price = rows[-1]["close"] if rows else 0

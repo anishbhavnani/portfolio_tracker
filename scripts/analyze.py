@@ -24,6 +24,7 @@ def main(argv=None):
 
     from db.database import init_db
     from services.pipeline import analyze_stock
+    from agents.deterministic import verdict_line
     init_db()
     try:
         a, _bundle, from_cache = analyze_stock(args.ticker, user=None, use_crew=args.llm, force=args.force, notify=False)
@@ -56,10 +57,15 @@ def main(argv=None):
             print(f"  wave {t.get('wave')}  {name:<20} {t.get('mode')}  ({t.get('seconds')}s)")
         d = execution.get("decision") or {}
         print(f"Rationale ({d.get('decided_by')}): {d.get('rationale', '')}")
+        if d.get("plan"):
+            print(f"Plan ({d['plan'].get('source')}): {d['plan'].get('summary')}")
+            lv = d.get("levels") or {}
+            print(f"Levels: buy below {lv.get('buy_below')} · hold {lv.get('hold_range')} · sell above {lv.get('sell_above')} · "
+                  f"short below {lv.get('short_trigger')} (cover {lv.get('short_cover')}) · fair value {lv.get('fair_value')}")
     for name, text in reports.items():
-        verdict = next((l for l in reversed((text or "").splitlines()) if l.strip().startswith("VERDICT:")), "")
+        verdict = verdict_line(text)
         if verdict:
-            print(f"  {name}: {verdict.replace('VERDICT:', '').strip()}")
+            print(f"  {name}: {verdict}")
     if args.reports:
         for name, text in reports.items():
             print(f"\n{'=' * 70}\n{name}\n{'=' * 70}\n{text}")

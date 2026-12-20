@@ -1,5 +1,5 @@
 # Core UI + data — installs on Python 3.11-3.14. App runs in deterministic fallback mode without CrewAI.
-streamlit>=1.38
+streamlit>=1.50  # st.dialog, row selection, width="stretch"
 pandas>=2.0
 plotly>=5.20
 yfinance>=0.2.43

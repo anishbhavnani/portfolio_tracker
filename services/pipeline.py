@@ -48,7 +48,7 @@ def analyze_stock(symbol, user=None, use_crew=True, force=False, notify=True):
     result = run_analysis(bundle, use_llm=use_crew)
     reports, decision = result["reports"], result["decision"]
     generated_by = result["generated_by"]
-    reports["_execution"] = {**result["trace"], "decision": decision}  # shown in the UI; "_" keys aren't agent reports
+    reports["_execution"] = {**result["trace"], "decision": decision, "sources": bundle.get("sources", [])}  # shown in the UI; "_" keys aren't agent reports
 
     p = bundle["prediction"]
     summary = (reports.get("portfolio_strategy") or "")[:4000]
@@ -72,6 +72,7 @@ def analyze_stock(symbol, user=None, use_crew=True, force=False, notify=True):
             msg = (f"📊 {symbol} analysis ready\nDecision: {decision['action']} | Direction: {p['direction']}\n"
                    f"Price {p['current_price']} → 30d ~{p['predicted_price_30d']} by {p['target_date_30d']} ({p['expected_return_pct_30d']:+.1f}%), "
                    f"90d ~{p['predicted_price_90d']} ({p['expected_return_pct_90d']:+.1f}%). Confidence {decision['confidence']*100:.0f}%.\n"
+                   f"Plan: {(decision.get('plan') or {}).get('summary', '')}\n"
                    f"Open Track Stocks to see every agent's report.")
             user_row = _fresh_user(user)
             notify_user(user_row, msg, symbol)

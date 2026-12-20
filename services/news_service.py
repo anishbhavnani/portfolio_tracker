@@ -45,9 +45,22 @@ def _save(symbol, category, items):
     return saved
 
 
-def fetch_all_news(symbol: str, company_name: str = "", ticker=None):
+def rss_url(query):
+    return RSS.format(q=urllib.parse.quote_plus(query))
+
+
+def fetch_all_news(symbol: str, company_name: str = "", ticker=None, sources=None):
+    """News by category. If `sources` (a list) is given, one provenance entry per query is appended to it."""
     name = company_name or base_symbol(symbol)
     result = {}
+
+    def rss(category, query):
+        items = _rss(query)
+        if sources is not None:
+            sources.append({"dataset": f"News: {category}", "provider": "Google News RSS", "detail": f"query: {query}",
+                            "url": rss_url(query), "records": len(items)})
+        return items
+
     # 1) yfinance headlines (stock-specific)
     yf_items = []
     if ticker is not None:
@@ -60,15 +73,16 @@ def fetch_all_news(symbol: str, company_name: str = "", ticker=None):
                                  "source": provider, "published_at": str(c.get("pubDate", ""))})
         except Exception:
             pass
-    result["stock"] = _save(symbol, "stock", yf_items) or _save(symbol, "stock", _rss(f"{name} {base_symbol(symbol)} stock news earnings"))
-    result["industry"] = _save(symbol, "industry", _rss(sector_query(symbol)))
-    result["geopolitical"] = _save(symbol, "geopolitical", _rss(f"{name} oil prices Fed rate geopolitics sanctions tariffs"))
+    if yf_items and sources is not None:
+        sources.append({"dataset": "News: stock", "provider": "Yahoo Finance news (yfinance)", "detail": "company headlines",
+                        "url": f"https://finance.yahoo.com/quote/{symbol}/news", "records": len(yf_items)})
+    result["stock"] = _save(symbol, "stock", yf_items) or _save(symbol, "stock", rss("stock", f"{name} {base_symbol(symbol)} stock news earnings"))
+    result["industry"] = _save(symbol, "industry", rss("industry", sector_query(symbol)))
+    result["geopolitical"] = _save(symbol, "geopolitical", rss("geopolitical", f"{name} oil prices Fed rate geopolitics sanctions tariffs"))
     peer_q = " ".join(peers_for(symbol)[:3]) or name
-    result["peer"] = _save(symbol, "peer", _rss(f"{peer_q} stock earnings news"))
+    result["peer"] = _save(symbol, "peer", rss("peer", f"{peer_q} stock earnings news"))
     sc_terms = SUPPLIER_CUSTOMER.get(base_symbol(symbol), [f"{name} supplier", f"{name} customer deal contract"])
-    result["supplier_customer"] = _save(symbol, "supplier_customer", _rss(" ".join(sc_terms[:2]) + f" {name}"))
-    cross_q = " AI datacenter power demand semiconductor "
-    # pick relevant cross-industry themes: AI for most tech/energy, oil for all
-    result["cross_industry"] = _save(symbol, "cross_industry", _rss(CROSS_INDUSTRY["AI datacenter boom"]["query"]))
-    result["cross_industry"] += _save(symbol, "cross_industry", _rss(CROSS_INDUSTRY["Oil & geopolitics"]["query"]))
+    result["supplier_customer"] = _save(symbol, "supplier_customer", rss("supplier_customer", " ".join(sc_terms[:2]) + f" {name}"))
+    result["cross_industry"] = _save(symbol, "cross_industry", rss("cross_industry", CROSS_INDUSTRY["AI datacenter boom"]["query"]))
+    result["cross_industry"] += _save(symbol, "cross_industry", rss("cross_industry", CROSS_INDUSTRY["Oil & geopolitics"]["query"]))
     return result

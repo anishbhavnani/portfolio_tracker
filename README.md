@@ -63,8 +63,13 @@ Run analysis on any portfolio stock. The **parent agent** collects the data once
 | 1 (parallel) | **Market Intelligence Agent** | — | News flow, peer/competitor moves, supplier/customer impact, cross-industry spillovers → Bullish/Neutral/Bearish |
 | 1 (parallel) | **Technical Analysis Agent** | — | Trend vs SMA 20/50/200, RSI, MACD, Bollinger, support/resistance → Bullish/Neutral/Bearish |
 | 1 (parallel) | **Fundamental Analysis Expert** | — | Statements, valuation (PE/PEG/PB), margins, ROE, insider activity → Undervalued/Fair/Overvalued |
-| 2 | **Risk Management Specialist** | the three above | Risk rating, top risks, position sizing, short-selling suitability |
+| 1 (parallel) | **Broker Consensus Analyst** | — | What brokers suggest: buy/hold/sell rating counts and trend, consensus, price targets and upside, recent firm upgrades/downgrades → Bullish/Neutral/Bearish |
+| 2 | **Risk Management Specialist** | market, technical, fundamental | Risk rating, top risks, position sizing, short-selling suitability |
 | 3 | **Portfolio Strategy Expert (parent)** | all sub-agents | Final **BUY / SELL / SHORT / HOLD**, 30/90-day targets, confidence, catalysts, invalidation triggers |
+
+The parent also produces a **price plan** (entry zone, target, stop-loss, hold-until date) and price levels for every action (buy below, hold range, sell above, short trigger and cover).
+
+The **Detailed analysis** pop-up (click a stock on *My Portfolio*) has tabs for the agents, the price plan, **broker views** (which broker said what: rating, target, upside, with derived buy-below / hold-until levels), a **peer review** (BUY / SELL / SHORT / HOLD and confidence for each peer), **possible suppliers & customers**, and the **data sources** behind every dataset (provider, link or query, time fetched, record count).
 
 Each agent is defined by a skill file in `agents/skills/<agent>/SKILL.md`. The file holds its purpose, the data it receives, its dependencies, its method and its output format. The run order is computed from the dependencies: independent agents run in parallel, and dependent ones wait. To add an agent, add a skill file (see `agents/skills/README.md`).
 
@@ -105,6 +110,8 @@ Each agent receives only the slices of the collected data that its skill lists u
 ```
 portfolio_tracker/
 ├── app.py                      # Streamlit UI: auth, portfolio, analyze, profile pages
+├── ui.py                       # Theme CSS + components (hero, KPI cards, decision banner)
+├── certs.py                    # Trust Windows root certs (antivirus/proxy HTTPS scanning)
 ├── config.py                   # Env-based config (DB, LLM model, TTL, notification keys)
 ├── run.bat                     # Windows launcher: installs deps, starts Streamlit
 ├── requirements.txt            # Core runtime dependencies
@@ -132,6 +139,10 @@ portfolio_tracker/
 │   ├── news_service.py         # 6-category news via Google News RSS + yfinance headlines
 │   ├── technical_analysis.py   # Pure-Python indicators (SMA/RSI/MACD/Bollinger/drawdown)
 │   ├── fundamentals.py         # Financial statements & valuation ratios
+│   ├── broker_service.py       # Broker ratings, targets, per-firm views, brokerage calls parsed from news
+│   ├── price_plan.py           # Price levels per action + trade plan for the decision
+│   ├── peer_review.py          # Quick BUY/SELL/SHORT/HOLD + confidence per peer
+│   ├── supply_chain.py         # Possible suppliers/customers (curated → industry template → news)
 │   ├── insider_service.py      # Insider/institutional transactions
 │   ├── peers_crossindustry.py  # Peer list + cross-industry theme definitions
 │   ├── sentiment.py            # Headline sentiment scoring

@@ -15,7 +15,8 @@ from agents import deterministic
 from agents.crew_agents import llm_available, run_llm_agent
 from agents.skill_loader import load_skills, plan_waves, parent_skill
 from services.analysis_engine import ACTIONS
-from services.orchestrator import context_for
+from services.orchestrator import context_dict_for, context_for
+from services.price_plan import plan_for, price_levels
 
 DECISION_RE = re.compile(r"^\s*`?DECISION:\s*(\{.*\})`?\s*$", re.MULTILINE)
 
@@ -35,7 +36,43 @@ def parse_decision(text):
     if action not in ACTIONS or not 0 <= conf <= 1:
         return text, None
     clean = (text[:m.start()] + text[m.end():]).strip()
-    return clean, {"action": action, "confidence": round(conf, 3), "rationale": str(d.get("rationale", "")).strip()}
+    out = {"action": action, "confidence": round(conf, 3), "rationale": str(d.get("rationale", "")).strip()}
+    llm_plan = {k: d.get(k) for k in ("entry", "target", "stop_loss", "hold_until") if d.get(k) not in (None, "")}
+    if llm_plan:
+        out["llm_plan"] = llm_plan
+    return clean, out
+
+
+def attach_plan(bundle, decision):
+    """Add price levels for every action and the plan for the decided one. Sane LLM-proposed prices override the rules."""
+    p = bundle["prediction"]
+    levels = bundle.get("price_levels") or price_levels(p, bundle.get("broker"))
+    plan = plan_for(decision["action"], levels)
+    llm, price = decision.pop("llm_plan", None) or {}, levels["price"] or 0
+
+    def sane(v):
+        try:
+            v = float(v)
+        except (TypeError, ValueError):
+            return None
+        return round(v, 2) if price and 0.4 * price <= v <= 2.5 * price else None
+
+    used = {}
+    for key, field in (("entry", "entry_high"), ("target", "target"), ("stop_loss", "stop_loss")):
+        v = sane(llm.get(key))
+        if v is not None:
+            plan[field] = used[key] = v
+    if isinstance(llm.get("hold_until"), str) and re.fullmatch(r"\d{4}-\d{2}-\d{2}", llm["hold_until"]):
+        plan["hold_until"] = used["hold_until"] = llm["hold_until"]
+    if used:
+        plan["source"] = "llm-parent (" + ", ".join(used) + ") + rules"
+        plan["summary"] = (f"Parent agent: {decision['action']} with entry {plan.get('entry_high')}, target {plan.get('target')}, "
+                           f"stop {plan.get('stop_loss')}, hold until {plan.get('hold_until')}.")
+        if plan.get("target") and plan.get("stop_loss") and price:
+            risk = abs(price - plan["stop_loss"])
+            plan["risk_reward"] = round(abs(plan["target"] - price) / risk, 2) if risk else None
+    decision["plan"], decision["levels"] = plan, levels
+    return decision
 
 
 def _run_one(skill, bundle, dep_reports, use_llm):
@@ -83,7 +120,8 @@ def run_analysis(bundle, use_llm=True, skills=None, timeout=None):
                 deps = {d: reports[d] for d in skills[name].depends_on}
                 reports[name], mode, secs = _run_one(skills[name], bundle, deps, use_llm=False)
                 mode = f"{mode} ({why})"[:200]
-            agents_trace[name] = {"wave": i, "mode": mode, "depends_on": list(skills[name].depends_on), "seconds": secs}
+            agents_trace[name] = {"wave": i, "mode": mode, "depends_on": list(skills[name].depends_on), "seconds": secs,
+                                  "data": context_dict_for(bundle, skills[name].inputs)}  # what it analysed (for the UI)
 
     parent = parent_skill(skills)
     sub_reports = {n: reports[n] for n in reports}  # the parent sees every sub-agent
@@ -105,11 +143,14 @@ def run_analysis(bundle, use_llm=True, skills=None, timeout=None):
         except Exception as e:
             mode = f"rules (LLM failed: {type(e).__name__}: {e})"[:200]
     if decision is None:
-        decision = deterministic.decide(bundle, sub_reports)
+        decision = attach_plan(bundle, deterministic.decide(bundle, sub_reports))
         decision["decided_by"] = "rules"
         reports[parent.name] = deterministic.portfolio_strategy(bundle, sub_reports, decision)
+    else:
+        attach_plan(bundle, decision)
     agents_trace[parent.name] = {"wave": len(waves) + 1, "mode": mode, "depends_on": list(sub_reports),
-                                 "seconds": round(time.monotonic() - started, 2)}
+                                 "seconds": round(time.monotonic() - started, 2),
+                                 "data": context_dict_for(bundle, parent.inputs)}
 
     modes = {t["mode"] for t in agents_trace.values()}
     generated_by = ("multi-agent-llm" if modes == {"llm"} else

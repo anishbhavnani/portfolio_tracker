@@ -1,7 +1,7 @@
 """Peer map + supplier/customer map + cross-industry themes (AI boom -> power/cooling/semi/water...)."""
 # symbol (without .NS) -> peers (same suffix applied at runtime)
 PEERS = {
-    "RELIANCE": ["TCS.NS", "HDFCBANK.NS", "INFY.NS", "ITC.NS"],
+    "RELIANCE": ["ONGC.NS", "IOC.NS", "BPCL.NS", "BHARTIARTL.NS"],  # oil & gas / refining, telecom
     "TCS": ["INFY.NS", "HCLTECH.NS", "WIPRO.NS", "TECHM.NS"],
     "INFY": ["TCS.NS", "HCLTECH.NS", "WIPRO.NS"],
     "HDFCBANK": ["ICICIBANK.NS", "KOTAKBANK.NS", "SBIN.NS", "AXISBANK.NS"],

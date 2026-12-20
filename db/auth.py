@@ -1,5 +1,5 @@
 """User auth: pbkdf2 hashing (no native bcrypt dependency) stored in DB."""
-import hashlib, hmac, os
+import hashlib, hmac, os, re
 from db.database import get_session
 from db.models import User
 
@@ -21,7 +21,25 @@ def check_pw(pw: str, stored: str) -> bool:
         return False
 
 
+EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
+MIN_PASSWORD = 8
+
+
+def validate_signup(name, email, password):
+    """Returns an error message, or "" if the details are acceptable."""
+    if not (name or "").strip():
+        return "Please enter your name."
+    if not EMAIL_RE.match((email or "").strip()):
+        return "Please enter a valid email address."
+    if len(password or "") < MIN_PASSWORD:
+        return f"Password must be at least {MIN_PASSWORD} characters."
+    return ""
+
+
 def signup(name, email, password):
+    err = validate_signup(name, email, password)
+    if err:
+        return None, err
     s = get_session()
     try:
         email = email.strip().lower()
