@@ -1,0 +1,3 @@
+# CrewAI — install ONLY on Python 3.11 or 3.12 (3.13/3.14 have no compatible wheels for some deps yet).
+# pip install -r requirements-crewai.txt
+crewai>=0.95,<1.0

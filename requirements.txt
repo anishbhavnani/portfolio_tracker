@@ -1,0 +1,9 @@
+# Core UI + data — installs on Python 3.11-3.14. App runs in deterministic fallback mode without CrewAI.
+streamlit>=1.38
+pandas>=2.0
+plotly>=5.20
+yfinance>=0.2.43
+feedparser>=6.0
+SQLAlchemy>=2.0
+python-dotenv>=1.0
+requests>=2.31
