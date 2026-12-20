@@ -70,7 +70,6 @@ def build_prediction(symbol, company_name, rows, news_by_cat, insider, fundament
     today = dt.date.today()
     def add_days(n):
         d = today + dt.timedelta(days=n); return d.isoformat()
-    conf_components = [abs(scores[k]) for k in WEIGHTS if (news_by_cat.get(k) if k in news_by_cat else True)]
     confidence = round(min(0.9, 0.35 + abs(composite) * 0.5 + (0.1 if peer_rows else 0)), 3)
     rec_map = {"UP": "BUY / ADD" if composite > 0.35 else "ACCUMULATE", "DOWN": "REDUCE / SELL" if composite < -0.35 else "TRIM / CAUTION", "SIDEWAYS": "HOLD"}
     risks = []
