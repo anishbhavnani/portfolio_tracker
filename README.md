@@ -1,6 +1,6 @@
 # portfolio_tracker
 
-AI-powered stock portfolio tracker and analyzer. A Streamlit web app that lets users build a portfolio, analyze any stock with a crew of 5 specialist AI agents, and get price predictions, direction signals, risk assessments, and investment recommendations — with optional Telegram/WhatsApp notifications.
+AI-powered stock portfolio tracker and analyzer. A Streamlit web app that lets users build a portfolio, analyze any stock with a multi-agent system (specialist sub-agents run in parallel where independent; a parent agent consolidates them), and get price predictions, direction signals, risk assessments, and a final BUY / SELL / SHORT / HOLD decision — with optional Telegram/WhatsApp notifications.
 
 ## Table of Contents
 
@@ -17,20 +17,20 @@ AI-powered stock portfolio tracker and analyzer. A Streamlit web app that lets u
 
 **portfolio_tracker** is a full-stack, single-file Streamlit application for tracking and analyzing stocks. Users sign up/log in, add tickers to a personal portfolio, and run an AI-driven analysis that produces:
 
-- Current price, direction (UP/DOWN/SIDEWAYS), and BUY/ADD/HOLD/TRIM/SELL recommendation
+- Current price, direction (UP/DOWN/SIDEWAYS), and a final BUY / SELL / SHORT / HOLD decision
 - 30-day and 90-day predicted price targets with confidence scores
 - Five agent reports (market intelligence, technical, fundamental, risk, portfolio strategy)
 - News across six categories, insider/institutional transactions, fundamentals, peers, and cross-industry themes
 - Shared analysis cache (SQLite) so recently analyzed stocks are reused across users
 
-The app always runs — even without an LLM key — using a deterministic scoring engine that generates the same five reports.
+The app always runs — even without an LLM key — using rule-based versions of the same agents.
 
 ## Tech Stack
 
 | Layer | Technology | Purpose |
 |-------|-----------|---------|
 | UI | [Streamlit](https://streamlit.io) | Web interface, charts, auth pages |
-| AI / agents | [CrewAI](https://docs.crewai.com) | 5 sequential LLM agents (optional LLM mode) |
+| AI / agents | [CrewAI](https://docs.crewai.com) | Skill-defined sub-agents (parallel waves) + parent agent (optional LLM mode) |
 | Data ingestion | [yfinance](https://pypi.org/project/yfinance), [feedparser](https://pypi.org/project/feedparser) | Price history, financials, insider data, Google News RSS |
 | Technical indicators | Pure Python (`services/technical_analysis.py`) | SMA/EMA/RSI/MACD/Bollinger/volatility/drawdown |
 | Database | [SQLAlchemy](https://www.sqlalchemy.org) + SQLite | Users, portfolio, price history, news, insider, fundamentals, analyses, notifications |
@@ -43,7 +43,7 @@ The app always runs — even without an LLM key — using a deterministic scorin
 `streamlit`, `pandas`, `plotly`, `yfinance`, `feedparser`, `SQLAlchemy`, `python-dotenv`, `requests`
 
 ### Optional CrewAI (`requirements-crewai.txt`, Python 3.11/3.12)
-`crewai` — enables the 5 LLM agent mode when an API key is configured.
+`crewai` — enables LLM mode for the agents when an API key is configured.
 
 ## Functionality
 
@@ -55,13 +55,18 @@ Sign up and log in with email/password. Passwords are hashed with SQLAlchemy-bac
 - View portfolio table with latest cached price, direction, recommendation, 30/90-day targets, and confidence.
 - Remove stocks from the portfolio.
 
-### 3. Stock analysis (5 agents)
-Run analysis on any portfolio stock. Produces:
-- **Market Intelligence Agent** — news flow, sector/peer/competitor moves, supplier/customer impact, cross-industry spillovers
-- **Technical Analysis Agent** — trend vs SMA 20/50/200, RSI, MACD, Bollinger, support/resistance
-- **Fundamental Analysis Expert** — financial statements, valuation ratios (PE/PEG/PB), margins, ROE, insider/institutional activity
-- **Risk Management Specialist** — volatility, drawdown, beta, leverage, valuation stretch, risk rating and mitigations
-- **Portfolio Strategy Expert** — final BUY/ADD/HOLD/TRIM/SELL recommendation, predicted price/date, confidence, catalysts, invalidation triggers
+### 3. Stock analysis (multi-agent)
+Run analysis on any portfolio stock. The **parent agent** collects the data once, gives each sub-agent only the data its skill needs, runs the sub-agents, and consolidates their reports:
+
+| Wave | Agent | Depends on | Produces |
+|---|---|---|---|
+| 1 (parallel) | **Market Intelligence Agent** | — | News flow, peer/competitor moves, supplier/customer impact, cross-industry spillovers → Bullish/Neutral/Bearish |
+| 1 (parallel) | **Technical Analysis Agent** | — | Trend vs SMA 20/50/200, RSI, MACD, Bollinger, support/resistance → Bullish/Neutral/Bearish |
+| 1 (parallel) | **Fundamental Analysis Expert** | — | Statements, valuation (PE/PEG/PB), margins, ROE, insider activity → Undervalued/Fair/Overvalued |
+| 2 | **Risk Management Specialist** | the three above | Risk rating, top risks, position sizing, short-selling suitability |
+| 3 | **Portfolio Strategy Expert (parent)** | all sub-agents | Final **BUY / SELL / SHORT / HOLD**, 30/90-day targets, confidence, catalysts, invalidation triggers |
+
+Each agent is defined by a skill file in `agents/skills/<agent>/SKILL.md`. The file holds its purpose, the data it receives, its dependencies, its method and its output format. The run order is computed from the dependencies: independent agents run in parallel, and dependent ones wait. To add an agent, add a skill file (see `agents/skills/README.md`).
 
 ### 4. Data & caching
 - 1-year daily price history persisted to SQLite (`data/stocks.db`)
@@ -74,26 +79,26 @@ Run analysis on any portfolio stock. Produces:
 - WhatsApp: optional via Twilio; otherwise notifications are queued and a `wa.me` tap-to-send link is generated.
 
 ### 6. Deterministic fallback mode
-When no LLM key or CrewAI is available, a rule-based scoring engine generates the same five reports so the app is fully functional offline.
+When no LLM key or CrewAI is available, rule-based versions of every agent run in the same waves, so the app is fully functional offline. If a single LLM agent fails or exceeds `AGENT_TIMEOUT_SECONDS`, only that agent falls back to rules.
 
 ## How AI Is Used
 
 AI is the core of the analysis experience through **CrewAI**, a multi-agent orchestration framework:
 
-### 5 sequential LLM agents
-When `OPENAI_API_KEY`, `GOOGLE_API_KEY`, `GEMINI_API_KEY`, `ANTHROPIC_API_KEY` (or an Ollama model) is configured, the app spins up 5 specialist agents that reason sequentially over the same authoritative dataset:
+### Skill-driven multi-agent system
+When `OPENAI_API_KEY`, `GOOGLE_API_KEY`, `GEMINI_API_KEY`, `ANTHROPIC_API_KEY` (or an Ollama model) is configured and CrewAI is installed, each skill runs as its own CrewAI agent (`agents/crew_agents.py`). The parent agent (`agents/parent_agent.py`):
 
-1. **Market Intelligence Agent** — synthesizes news across 6 categories plus peer and cross-industry data into a market-intelligence verdict.
-2. **Technical Analysis Agent** — interprets 1-year price/indicator data into a trend verdict and support/resistance levels.
-3. **Fundamental Analysis Expert** — assesses financial health, valuation vs history/peers, and insider activity into a valuation verdict.
-4. **Risk Management Specialist** — quantifies downside risks and gives position-sizing guidance.
-5. **Portfolio Strategy Expert** — integrates all four reports plus the deterministic prediction into one final recommendation with target price, dates, confidence, catalysts, and risks.
+1. Loads and validates the skills, and plans waves from `depends_on` (rejecting cycles).
+2. Runs each wave's agents in parallel threads and passes each agent the reports of the agents it depends on.
+3. Gives the parent skill every sub-agent report. The parent must finish with a `DECISION: {"action": ..., "confidence": ..., "rationale": ...}` line. If that line is missing or invalid, the rule-based decision is used instead.
+
+The **Execution plan** panel in the Agent Reports tab shows the waves, whether each agent ran on the LLM or on rules, and how long each took.
 
 ### Data handed to the AI
-Each agent receives a compact JSON context (`services/orchestrator.py:bundle_summary_for_llm`) containing current price, technicals, score breakdown, fundamentals, peer performance, insider activity, news sentiment by category, and risks — so agents reason over real, fetched data rather than hallucinating.
+Each agent receives only the slices of the collected data that its skill lists under `inputs` (`services/orchestrator.py:context_for`): for example technicals, fundamentals, insider activity, news by category or peer performance. Agents therefore reason over real, fetched data rather than hallucinating. Prices and targets always come from the deterministic engine.
 
-### Fallback (no AI)
-If no LLM key is present, `services/pipeline.py:fallback_reports` generates the same five report sections deterministically from the scored data, so the app remains fully usable without any AI provider.
+### Decision rules (no AI)
+`services/analysis_engine.py:decide_action` maps the composite signal score to BUY (≥ +0.12), HOLD, SELL (≤ −0.12) or SHORT (≤ −0.35). SHORT is downgraded to SELL when volatility is very high (short-squeeze risk) or when the Risk agent rates shorting "not suitable". Short selling carries unlimited loss potential.
 
 ## Project Structure
 
@@ -109,16 +114,19 @@ portfolio_tracker/
 ├── .streamlit/
 │   └── config.toml             # Streamlit theme
 ├── agents/
-│   ├── crew_agents.py          # 5 CrewAI agents + sequential tasks
-│   └── tools.py                # CrewAI tools (price history, news, financials, valuations, insider)
+│   ├── skills/<agent>/SKILL.md # One skill per agent: purpose, inputs, depends_on, method, output
+│   ├── skill_loader.py         # Loads/validates skills, plans parallel waves from dependencies
+│   ├── parent_agent.py         # Parent: runs waves, consolidates → BUY/SELL/SHORT/HOLD
+│   ├── crew_agents.py          # Runs one skill as a CrewAI LLM agent
+│   └── deterministic.py        # Rule-based version of every agent (no-LLM / fallback)
 ├── db/
 │   ├── database.py             # SQLAlchemy session + init_db
 │   ├── auth.py                 # Signup/login (hashed passwords)
 │   └── models.py               # ORM models: User, PortfolioItem, PriceHistory, NewsArticle,
 │                               # InsiderTx, FundamentalSnapshot, Analysis, NotificationLog
 ├── services/
-│   ├── orchestrator.py         # Collects all data once, builds LLM context bundle
-│   ├── pipeline.py             # End-to-end: cache check → collect → agents → save → notify
+│   ├── orchestrator.py         # Collects all data once; per-agent data slices (context_for)
+│   ├── pipeline.py             # End-to-end: cache check → collect → parent agent → save → notify
 │   ├── analysis_engine.py      # Deterministic scoring/prediction engine
 │   ├── market_data.py          # Symbol resolution + 1-year price history via yfinance
 │   ├── news_service.py         # 6-category news via Google News RSS + yfinance headlines
@@ -174,6 +182,7 @@ Create `.env` from `.env.example`. Key variables:
 | `LLM_MODEL` | Model name, e.g. `gpt-4o-mini`, `gemini/gemini-1.5-flash`, `ollama/llama3.1` |
 | `DATABASE_URL` | SQLite path or other SQLAlchemy URL (default `sqlite:///data/stocks.db`) |
 | `ANALYSIS_TTL_HOURS` | Cache freshness window in hours (default 6) |
+| `AGENT_TIMEOUT_SECONDS` | Max seconds per wave of parallel agents before slow ones fall back to rules (default 180) |
 | `APP_SECRET` | Session secret — change in production |
 | `TELEGRAM_BOT_TOKEN` | Telegram bot token for notifications |
 | `TWILIO_ACCOUNT_SID` / `TWILIO_AUTH_TOKEN` | Twilio credentials for WhatsApp notifications |

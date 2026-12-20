@@ -4,7 +4,7 @@ Guidance for Claude Code when working in this repository. See `README.md` for th
 
 ## What this is
 
-A Streamlit app ("Track Stocks") for building a stock portfolio and analysing stocks. A crew of 5 CrewAI agents writes the analysis. With no LLM key or CrewAI installed, a deterministic engine writes the same 5 reports, so the app always works.
+A Streamlit app ("Track Stocks") for building a stock portfolio and analysing stocks with a **multi-agent system**. A parent agent collects the data once and hands each specialist sub-agent its slice. Sub-agents run in dependency waves (parallel within a wave), and the parent consolidates their reports into **BUY / SELL / SHORT / HOLD**. Each agent is defined by a skill file. Without an LLM key or CrewAI, rule-based versions of the same agents run, so the app always works.
 
 ## Commands
 
@@ -20,39 +20,50 @@ There is no linter, formatter or type checker configured.
 
 ## Architecture
 
-The data flows one way, top to bottom:
-
 ```
-app.py (Streamlit pages)
-  └─ services/pipeline.py: analyze_stock()       cache check → collect → agents → save → notify
-       ├─ services/orchestrator.py: collect_data()   fetches everything ONCE into a "bundle" dict
-       │    ├─ market_data.py        resolve_symbol (X → X, X.NS, X.BO), fetch_1y, peer_returns (yfinance)
-       │    ├─ news_service.py       6 categories via Google News RSS + yfinance, scored by sentiment.py
-       │    ├─ insider_service.py, fundamentals.py, peers_crossindustry.py
-       │    └─ analysis_engine.py: build_prediction()   deterministic scores, 30d/90d targets, recommendation
-       ├─ agents/crew_agents.py: run_crew()     5 sequential agents; returns None on ANY failure
-       │    └─ agents/tools.py               CrewAI tools that read from the DB (no-op decorator if crewai is absent)
-       └─ pipeline.fallback_reports()        used whenever run_crew returns None
+app.py (Streamlit pages; agent list, waves and about-page table are built from the skill files)
+  └─ services/pipeline.py: analyze_stock()       cache check → collect → parent agent → save → notify
+       ├─ services/orchestrator.py
+       │    ├─ collect_data()   fetches everything ONCE into a "bundle" dict (yfinance, news, insider, fundamentals, peers)
+       │    │    └─ analysis_engine.build_prediction()   deterministic scores, 30d/90d targets, decide_action()
+       │    └─ context_for(bundle, keys)   JSON with only the slices (CONTEXT_KEYS) an agent's skill asks for
+       └─ agents/parent_agent.py: run_analysis()   THE PARENT AGENT
+            ├─ skill_loader.load_skills()/plan_waves()   agents/skills/<name>/SKILL.md → validated Skills → waves
+            ├─ each wave: ThreadPoolExecutor, one thread per sub-agent, AGENT_TIMEOUT_SECONDS per wave
+            │    └─ per agent: crew_agents.run_llm_agent() (single-agent CrewAI crew)
+            │                  └─ on no-LLM / error / timeout → deterministic.ANALYSTS[name]
+            └─ parent skill gets ALL sub-agent reports → LLM must end with a `DECISION: {json}` line
+                 (parse_decision); if missing/invalid → deterministic.decide()
 db/  SQLAlchemy models + SQLite session (database.py), pbkdf2 auth (auth.py)
 config.py  every env var; has_llm_key()
 ```
 
+Current plan: wave 1 `fundamental ∥ market_intelligence ∥ technical` → wave 2 `risk` (it depends on all three) → parent `portfolio_strategy`.
+
+### Skills (`agents/skills/<name>/SKILL.md`)
+
+Each skill has frontmatter fields: `name` (= folder = report key), `kind` (`sub-agent` | `parent`, exactly one parent), `title`, `description`, `depends_on`, `inputs` (must be in `orchestrator.CONTEXT_KEYS`), `goal` / `backstory` / `expected_output` (`{symbol}` is substituted). The body holds the instructions sent to the LLM. `load_skills` validates all of this and rejects dependency cycles. The frontmatter parser is a minimal one-line `key: value` / `key: [a, b]` parser, not full YAML. See `agents/skills/README.md`.
+
+**To add an agent:** create its SKILL.md, add a `name(bundle, dep_reports)` function to `deterministic.ANALYSTS`, and add it to the parent's `depends_on`. Optionally add an icon in `app.AGENT_ICONS`.
+
 Key contracts. Keep them in sync when changing any of them:
-- **Report keys**: `market_intelligence`, `technical`, `fundamental`, `risk`, `portfolio_strategy`. They are used in `crew_agents.run_crew`, `pipeline.fallback_reports`, `app.AGENT_LABELS`, and a test.
+- **Report keys** = skill names. `Analysis.agent_reports` also stores `_execution` (waves, per-agent mode/timing, decision). Keys starting with `_` are metadata, not reports.
+- **Actions**: `analysis_engine.ACTIONS = BUY, SELL, SHORT, HOLD`. `decide_action()` thresholds are ±0.12 (matching `direction`), SHORT at ≤ −0.35, and SHORT becomes SELL above `SHORT_MAX_VOLATILITY`. The rule-based parent also vetoes SHORT when the Risk report says shorting is "not suitable". `Analysis.recommendation` stores the final action. Older rows may hold legacy strings like `BUY / ADD`.
+- **VERDICT lines**: sub-agent reports end with `VERDICT: ...`. `deterministic._dep_verdicts` reads them for the risk and parent reports.
 - **News categories**: `stock`, `industry`, `geopolitical`, `peer`, `supplier_customer`, `cross_industry`. They are used in `news_service`, `app.NEWS_CATS`, `analysis_engine` and tests.
 - **Score breakdown keys** and their weights are in `analysis_engine.WEIGHTS`. A test asserts the exact key set.
-- **Prediction dict** (`build_prediction` output) is used by `pipeline` (Analysis row and fallback text), `orchestrator.bundle_summary_for_llm`, and the UI.
-- The LLM always gets the compact JSON from `bundle_summary_for_llm` (capped at 14k chars). The agents are told these numbers are authoritative, so the deterministic engine stays the source of truth even in LLM mode.
+- Agents are told the DATA numbers are authoritative, so the deterministic engine stays the source of truth for prices and targets. Only the action and confidence come from the parent LLM.
 
 ## Conventions and gotchas
 
-- **Graceful degradation is deliberate.** Network, yfinance, CrewAI and notification failures are caught and the code falls back to something else; they should not crash the UI. Keep this pattern. Never make `crewai` a hard import at module level: import it inside functions.
+- **Graceful degradation is deliberate.** Network, yfinance, CrewAI and notification failures are caught and the code falls back to something else; they should not crash the UI. One agent failing falls back to rules for that agent only. Keep this pattern. Never make `crewai` a hard import at module level: import it inside functions.
+- Agent threads must not touch the DB. They receive data via `context_for` (SQLite + threads). Timed-out threads are abandoned, not killed.
 - **Analysis cache is shared across users.** `pipeline.is_fresh` reuses the newest `Analysis` row for a symbol for `ANALYSIS_TTL_HOURS`. `force=True` bypasses it. Analysis is portfolio-only, and the UI enforces that, not the pipeline.
 - Symbols are stored *resolved* (e.g. `RELIANCE.NS`). Resolving needs network access.
 - `config.py` reads `.env` at import time and `db/database.py` creates the engine at import time. To use a different DB in tests, set `DATABASE_URL` **before** importing them (`tests/test_smoke.py` sets `sqlite:///:memory:`).
 - The default DB is `sqlite:///data/stocks.db`. `config.py` creates `data/` at import time. A relative `DATABASE_URL` (as in `.env.example`) depends on the working directory, so run the app from the repo root.
 - Schema changes go through `Base.metadata.create_all` only (no migrations). Adding columns to an existing SQLite DB means deleting the DB or migrating it by hand.
-- Tests must stay network-free and LLM-free. Build synthetic price rows the way `sample_rows()` does.
+- Tests must stay network-free and LLM-free. Build data with `sample_rows()` / `sample_bundle()`, and test LLM paths by monkeypatching `agents.parent_agent.run_llm_agent` and `llm_available`.
 - The code style is compact, with long lines and some `;`-joined statements. Match the style of the file you're editing instead of reformatting whole files.
 - Local Python may be 3.13+/3.14, where CrewAI can't be installed. Then only fallback mode can be exercised.
 

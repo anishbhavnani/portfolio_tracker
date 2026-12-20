@@ -44,6 +44,22 @@ def why_moved(rows, news_by_cat):
                     "news_url": match.get("url","") if match else ""})
     return sorted(out, key=lambda x: x["date"], reverse=True)
 
+ACTIONS = ("BUY", "SELL", "SHORT", "HOLD")
+SHORT_THRESHOLD = -0.35        # composite at or below this is "strongly bearish"
+SHORT_MAX_VOLATILITY = 60.0    # above this annualised vol %, squeeze risk is too high: SELL instead of SHORT
+
+
+def decide_action(composite, technicals=None):
+    """Rule-based final action. Thresholds match `direction` (+/-0.12). SELL = exit the long; SHORT = bet against it."""
+    if composite >= 0.12:
+        return "BUY"
+    if composite <= SHORT_THRESHOLD:
+        vol = (technicals or {}).get("volatility_ann_pct") or 0
+        return "SELL" if vol > SHORT_MAX_VOLATILITY else "SHORT"
+    if composite <= -0.12:
+        return "SELL"
+    return "HOLD"
+
 def build_prediction(symbol, company_name, rows, news_by_cat, insider, fundamentals, peer_rows, currency=""):
     tech = compute_all(rows)
     t_score = technical_score(tech)
@@ -71,7 +87,6 @@ def build_prediction(symbol, company_name, rows, news_by_cat, insider, fundament
     def add_days(n):
         d = today + dt.timedelta(days=n); return d.isoformat()
     confidence = round(min(0.9, 0.35 + abs(composite) * 0.5 + (0.1 if peer_rows else 0)), 3)
-    rec_map = {"UP": "BUY / ADD" if composite > 0.35 else "ACCUMULATE", "DOWN": "REDUCE / SELL" if composite < -0.35 else "TRIM / CAUTION", "SIDEWAYS": "HOLD"}
     risks = []
     if tech.get("rsi_14", 50) > 75: risks.append("RSI overbought (>75) — short-term correction risk.")
     if tech.get("volatility_ann_pct", 0) > 40: risks.append(f"High volatility ({tech['volatility_ann_pct']}% ann.) — position size accordingly.")
@@ -81,7 +96,7 @@ def build_prediction(symbol, company_name, rows, news_by_cat, insider, fundament
     if not risks: risks.append("No dominant risk flag from indicators; monitor earnings and sector news.")
     return {
         "symbol": symbol, "company_name": company_name, "current_price": price, "currency": currency,
-        "direction": direction, "recommendation": rec_map[direction],
+        "direction": direction, "recommendation": decide_action(composite, tech),
         "predicted_price_30d": round(price * (1 + exp30/100), 2), "predicted_price_90d": round(price * (1 + exp90/100), 2),
         "expected_return_pct_30d": exp30, "expected_return_pct_90d": exp90,
         "target_date_30d": add_days(30), "target_date_90d": add_days(90),

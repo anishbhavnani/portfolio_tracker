@@ -1,7 +1,7 @@
 """Track Stocks — Streamlit UI (multi-agent CrewAI stock analyzer).
 
 Run:  streamlit run app.py
-Pages: Login/Signup · My Portfolio · Analyze (5 agents) · Profile & Notifications
+Pages: Login/Signup · My Portfolio · Analyze (multi-agent) · Profile & Notifications · How Agents Work
 Only portfolio stocks can be analyzed. Fresh analyses are shared across users (DB cache).
 """
 import streamlit as st
@@ -18,13 +18,15 @@ from config import has_llm_key, ANALYSIS_TTL_HOURS
 
 init_db()
 
-AGENT_LABELS = [
-    ("market_intelligence", "📰 1 · Market Intelligence Agent", "Market research & competitive analysis"),
-    ("technical", "📉 2 · Technical Analysis Agent", "Price patterns & technical indicators"),
-    ("fundamental", "🏦 3 · Fundamental Analysis Expert", "Financial statements & valuation"),
-    ("risk", "🛡️ 4 · Risk Management Specialist", "Risk assessment & mitigation"),
-    ("portfolio_strategy", "🎯 5 · Portfolio Strategy Expert", "Final investment recommendation"),
-]
+from agents.skill_loader import load_skills, plan_waves, parent_skill
+
+SKILLS = load_skills()
+WAVES = plan_waves(SKILLS) + [[parent_skill(SKILLS).name]]
+AGENT_ICONS = {"market_intelligence": "📰", "technical": "📉", "fundamental": "🏦", "risk": "🛡️", "portfolio_strategy": "🎯"}
+# (key, label, description) in execution order: sub-agent waves, then the parent
+AGENT_LABELS = [(n, f"{AGENT_ICONS.get(n, '🤖')} Wave {w} · {SKILLS[n].title}", SKILLS[n].description)
+                for w, wave in enumerate(WAVES, start=1) for n in wave]
+ACTION_STYLE = {"BUY": "🟢", "HOLD": "⚪", "SELL": "🟠", "SHORT": "🔴"}
 NEWS_CATS = ["stock", "industry", "geopolitical", "peer", "supplier_customer", "cross_industry"]
 NEWS_LABELS = {"stock": "Stock news", "industry": "Industry news", "geopolitical": "Geopolitical",
                "peer": "Peer updates", "supplier_customer": "Supplier / Customer impact", "cross_industry": "Cross-industry spillovers"}
@@ -133,7 +135,7 @@ def portfolio_page():
                         st.warning(f"{sym} is already in your portfolio.")
                     else:
                         s.add(PortfolioItem(user_id=current_user()["id"], symbol=sym)); s.commit()
-                        st.success(f"Added {sym}. Go to **Analyze Stock** to run the 5 agents.")
+                        st.success(f"Added {sym}. Go to **Analyze Stock** to run the agents.")
                         st.rerun()
                 finally:
                     s.close()
@@ -148,7 +150,7 @@ def portfolio_page():
             "Symbol": it.symbol, "Company": (a.company_name if a else ""),
             "Price": (a.current_price if a else "—"),
             "Direction": (a.direction if a else "Not analyzed"),
-            "Rec.": (a.recommendation if a else "—"),
+            "Decision": (a.recommendation if a else "—"),
             "30d →": (a.predicted_price_30d if a else "—"), "By": (a.target_date_30d if a else "—"),
             "Confidence": (f"{a.confidence*100:.0f}%" if a else "—"),
             "Last analyzed": (str(a.analyzed_at)[:16] if a and a.analyzed_at else "—"),
@@ -197,7 +199,9 @@ def score_chart(score_breakdown):
 
 
 def analyze_page():
-    st.header("Analyze Stock — 5-Agent CrewAI")
+    st.header("Analyze Stock — Multi-Agent Analysis")
+    st.caption("The parent agent collects the data once, hands each sub-agent its slice, runs independent agents in parallel "
+               "(dependent ones wait), then consolidates everything into **BUY / SELL / SHORT / HOLD**.")
     items = portfolio()
     if not items:
         st.warning("Your portfolio is empty. Add a stock on the Portfolio page first — analysis is portfolio-only."); return
@@ -205,17 +209,18 @@ def analyze_page():
     symbol = st.selectbox("Portfolio stock", symbols)
     c1, c2, c3 = st.columns(3)
     use_crew = c1.toggle("Use CrewAI agents (LLM)", value=has_llm_key(), disabled=not has_llm_key(),
-                         help="Requires an LLM key in .env. Otherwise the deterministic engine produces the same 5 reports.")
+                         help="Requires an LLM key in .env and CrewAI. Otherwise rule-based agents produce the same reports.")
     force = c2.toggle("Force re-analysis", value=False, help=f"Ignore cache (fresh analyses are reused for {ANALYSIS_TTL_HOURS}h across all users).")
     notify = c3.toggle("Notify me (Telegram/WhatsApp)", value=True)
-    run = st.button("🔍 Analyze with 5 agents", type="primary")
+    run = st.button("🔍 Run multi-agent analysis", type="primary")
 
     analysis = latest_analysis(symbol)
     bundle = None
     if run:
         from services.pipeline import analyze_stock
-        label = "CrewAI agents running" if (use_crew and has_llm_key()) else "Analysis engine running"
-        with st.spinner(f"{label} for {symbol} — fetching 1y history, news (6 categories), insider deals, financials, peers…"):
+        label = "LLM agents running" if (use_crew and has_llm_key()) else "Rule-based agents running"
+        plan = " → ".join(" ∥ ".join(w) for w in WAVES)
+        with st.spinner(f"{label} for {symbol}: collecting data, then {plan}…"):
             try:
                 analysis, bundle, from_cache = analyze_stock(symbol, user=fresh_user_row(), use_crew=use_crew, force=force, notify=notify)
                 st.session_state["last_from_cache"] = from_cache
@@ -223,7 +228,7 @@ def analyze_page():
             except Exception as e:
                 st.error(f"Analysis failed: {e}"); return
     if analysis is None:
-        st.info("This stock hasn't been analyzed yet. Click **Analyze with 5 agents**."); return
+        st.info("This stock hasn't been analyzed yet. Click **Run multi-agent analysis**."); return
 
     if st.session_state.get("last_from_cache"):
         st.info(f"♻️ Shared cache: this analysis was generated {str(analysis.analyzed_at)[:19]} by {'another user' } and reused (TTL {ANALYSIS_TTL_HOURS}h). Toggle *Force re-analysis* to regenerate.")
@@ -233,7 +238,7 @@ def analyze_page():
     m = st.columns(5)
     m[0].metric("Current price", f"{analysis.current_price} {cur}")
     m[1].metric("Direction", analysis.direction)
-    m[2].metric("Recommendation", analysis.recommendation)
+    m[2].metric("Final decision", f"{ACTION_STYLE.get(analysis.recommendation, '')} {analysis.recommendation}")
     m[3].metric(f"30d → {analysis.target_date_30d}", f"{analysis.predicted_price_30d} {cur}", f"{analysis.expected_return_pct_30d:+.1f}%")
     m[4].metric(f"90d → {analysis.target_date_90d if hasattr(analysis,'target_date_90d') else ''}", f"{analysis.predicted_price_90d} {cur}", f"{analysis.expected_return_pct_90d:+.1f}%")
     st.progress(analysis.confidence or 0, text=f"Confidence {analysis.confidence*100:.0f}%")
@@ -245,7 +250,7 @@ def analyze_page():
     }
 
     tab_chart, tab_agents, tab_why, tab_news, tab_insider, tab_fund, tab_peer = st.tabs(
-        ["📈 Chart & Prediction", "🤖 Agent Reports (5)", "🧭 Why It Moved", "📰 News", "👥 Insider / Shareholding", "🏦 Fundamentals", "🌐 Peers & Cross-Industry"])
+        ["📈 Chart & Prediction", "🤖 Agent Reports", "🧭 Why It Moved", "📰 News", "👥 Insider / Shareholding", "🏦 Fundamentals", "🌐 Peers & Cross-Industry"])
     with tab_chart:
         analysis_charts(detail["rows"])
         score_chart(analysis.score_breakdown or {})
@@ -254,6 +259,15 @@ def analyze_page():
             st.warning(r)
     with tab_agents:
         reports = analysis.agent_reports or {}
+        ex = reports.get("_execution")
+        if ex:
+            with st.expander("⚙️ Execution plan (which agents ran in parallel, LLM or rules, timing)"):
+                st.markdown(" → ".join("[" + " ∥ ".join(w) + "]" for w in ex.get("waves", [])))
+                st.dataframe(pd.DataFrame([{"Agent": n, "Wave": t.get("wave"), "Depends on": ", ".join(t.get("depends_on", [])) or "—",
+                                            "Mode": t.get("mode"), "Seconds": t.get("seconds")} for n, t in ex.get("agents", {}).items()]),
+                             use_container_width=True, hide_index=True)
+                d = ex.get("decision") or {}
+                st.caption(f"Decision {d.get('action')} by {d.get('decided_by')}: {d.get('rationale', '')}")
         for key, label, desc in AGENT_LABELS:
             with st.expander(f"{label} — {desc}", expanded=(key == "portfolio_strategy")):
                 st.markdown(reports.get(key) or "No report generated.")
@@ -349,22 +363,32 @@ def profile_page():
 
 
 def about_page():
-    st.header("How the 5 agents work")
-    for _, label, desc in AGENT_LABELS:
-        st.markdown(f"### {label}\n{desc}")
+    st.header("How the agents work")
     st.markdown("""
-| Agent | Skills / tools | Feeds from |
-|---|---|---|
-| Market Intelligence | News search (stock, industry, geopolitical, peer, supplier/customer, cross-industry) | Google News RSS + Yahoo headlines, peer returns |
-| Technical Analysis | 1-year price history, indicators | yfinance OHLCV → SMA/RSI/MACD/Bollinger/volatility |
-| Fundamental Expert | Financial statements, valuation ratios, insider shareholding | yfinance financials + insider/institutional filings |
-| Risk Specialist | Risk metrics, geopolitical news | Volatility/drawdown/beta/debt + news flags |
-| Portfolio Strategy | Integrates agents 1–4 | Final BUY/ADD/HOLD/TRIM/SELL + 30d/90d price & date |
+1. **Parent agent collects the data once**: 1-year prices, news in 6 categories, fundamentals, insider deals and peers.
+2. **Each sub-agent gets only its slice** of that data (the `inputs` in its skill file) and analyses it using its skill.
+3. **Agents with no dependency on each other run in parallel**; an agent that needs others' reports (`depends_on`) waits for them.
+4. **The parent consolidates** all reports and decides **BUY / SELL / SHORT / HOLD**.
+
+Skills live in `agents/skills/<agent>/SKILL.md`. Without an LLM key, rule-based versions of the same agents run.
+""")
+    st.markdown("**Execution plan:** " + " → ".join("[" + " ∥ ".join(SKILLS[n].title for n in w) + "]" for w in WAVES))
+    st.dataframe(pd.DataFrame([{"Wave": w, "Agent": SKILLS[n].title, "Kind": SKILLS[n].kind,
+                                "Depends on": ", ".join(SKILLS[n].depends_on) or "— (runs in parallel)",
+                                "Data it receives": ", ".join(SKILLS[n].inputs), "Purpose": SKILLS[n].description}
+                               for w, wave in enumerate(WAVES, start=1) for n in wave]),
+                 use_container_width=True, hide_index=True)
+    st.markdown("""
+| Decision | Meaning |
+|---|---|
+| 🟢 BUY | Bullish: open or add to a long position |
+| ⚪ HOLD | Mixed or weak signals: no change |
+| 🟠 SELL | Bearish: exit or reduce the long position |
+| 🔴 SHORT | Strongly bearish and short-squeeze risk acceptable: bet against the stock |
 
 **Caching:** analyses are stored in SQLite (`data/stocks.db`) and reused across users for `ANALYSIS_TTL_HOURS` (default 6h).
-**No LLM key?** The deterministic engine generates the same five reports so the app always runs.
 """)
-    st.caption("For education only — not financial advice. Markets are uncertain; predicted prices are model estimates.")
+    st.caption("For education only — not financial advice. Short selling has unlimited loss potential. Predicted prices are model estimates.")
 
 
 # ---------------- Main ----------------
@@ -376,6 +400,6 @@ else:
     page = st.sidebar.radio("Navigate", ["My Portfolio", "Analyze Stock", "Profile & Notifications", "How Agents Work"])
     if st.sidebar.button("Logout"):
         st.session_state.pop("user", None); st.rerun()
-    st.sidebar.caption("CrewAI mode: " + ("ON (`" + __import__('config').LLM_MODEL + "`)" if has_llm_key() else "OFF (fallback engine)"))
+    st.sidebar.caption("LLM agents: " + ("ON (`" + __import__('config').LLM_MODEL + "`)" if has_llm_key() else "OFF (rule-based agents)"))
     {"My Portfolio": portfolio_page, "Analyze Stock": analyze_page,
      "Profile & Notifications": profile_page, "How Agents Work": about_page}[page]()

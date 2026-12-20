@@ -33,12 +33,15 @@ def collect_data(symbol: str):
     }
 
 
-def bundle_summary_for_llm(bundle, max_chars=14000):
-    """Compact JSON context handed to CrewAI tasks (keeps tokens sane)."""
+CONTEXT_KEYS = ("technicals", "score_breakdown", "composite_score", "deterministic_prediction", "why_moved_top",
+                "fundamentals_key", "peer_performance", "peer_relative_1m_pct", "insider_recent", "insider_net_signal",
+                "news_by_category_top", "risks_flagged", "cross_industry_themes")
+
+
+def llm_context(bundle) -> dict:
+    """Every data slice an agent can request via `inputs:` in its SKILL.md (compact, to keep tokens sane)."""
     p = bundle["prediction"]; f = bundle["fundamentals"]
-    ctx = {
-        "symbol": bundle["symbol"], "company": bundle["company_name"], "currency": bundle["currency"],
-        "current_price": p["current_price"],
+    return {
         "technicals": p["technicals"],
         "score_breakdown": p["score_breakdown"], "composite_score": p["composite_score"],
         "deterministic_prediction": {k: p[k] for k in ("direction", "predicted_price_30d", "predicted_price_90d", "expected_return_pct_30d", "expected_return_pct_90d", "target_date_30d", "target_date_90d", "confidence", "recommendation")},
@@ -48,6 +51,14 @@ def bundle_summary_for_llm(bundle, max_chars=14000):
         "insider_recent": bundle["insider"]["transactions"][:8], "insider_net_signal": bundle["insider"]["net_signal"],
         "news_by_category_top": {cat: [{"title": n["title"], "sentiment": n["sentiment"]} for n in items[:3]] for cat, items in bundle["news"].items()},
         "risks_flagged": p["risks"],
+        "cross_industry_themes": {k: v.get("impact", "") for k, v in (bundle.get("cross_industry_themes") or {}).items()},
     }
-    s = json.dumps(ctx, default=str)
-    return s[:max_chars]
+
+
+def context_for(bundle, keys, max_chars=14000) -> str:
+    """JSON with the stock's identity plus only the requested slices: what one agent sees."""
+    full = llm_context(bundle)
+    ctx = {"symbol": bundle["symbol"], "company": bundle["company_name"], "currency": bundle["currency"],
+           "current_price": bundle["prediction"]["current_price"]}
+    ctx.update({k: full[k] for k in keys})
+    return json.dumps(ctx, default=str)[:max_chars]
