@@ -14,9 +14,14 @@ python -m pip install -r requirements-crewai.txt   # optional; Python 3.11/3.12 
 python -m streamlit run app.py                     # run the app (Windows: run.bat)
 python -m pytest tests -v                          # network-free smoke tests
 python -m pytest tests/test_smoke.py::test_indicators -v   # single test
+python scripts/analyze.py AAPL [--llm] [--force] [--json] [--reports]   # run the pipeline from the CLI (needs network)
 ```
 
 There is no linter, formatter or type checker configured.
+
+Claude Code skills in `.claude/skills/`: `/analyze-stock <TICKER>` (runs `scripts/analyze.py` and summarises the decision) and `/add-agent <name>` (checklist for adding a sub-agent). These are separate from the *app's* agent skills in `agents/skills/`.
+
+On this Windows machine, outbound HTTPS from Python (yfinance) and git can fail with "unable to get local issuer certificate". It's a local certificate-store problem: don't disable verification. For git, `-c http.sslBackend=schannel` works.
 
 ## Architecture
 
