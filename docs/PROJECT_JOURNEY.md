@@ -126,9 +126,16 @@ It adds a new skill file with its own data slice, and needed **no changes to the
 
 ## Measured impact
 
-Context size was measured on a live RELIANCE.NS run on 2026-12-20. Tokens are estimated as characters ÷ 4.
+Context size was measured on a live RELIANCE.NS run on 2026-12-20. Tokens are estimated as characters ÷ 4. The table compares the baseline with the current code.
 
-| Data sent to the LLM | Phase 0 | Phase 4 |
+**Where the change came from:**
+- **Phase 0** is the baseline and reduced nothing.
+- **Phase 2 made the cuts:** each agent gets only its own data slice, agents have no tools (so exactly one LLM call each), agents receive only the reports they depend on, and long lists are trimmed item by item.
+- **Phase 4 added data on purpose:** a 6th agent (broker), plus peer reviews and supplier/customer data for market intelligence. That spent part of the Phase 2 savings on better grounding. Its one saving is that peer review reuses a peer's cached analysis instead of analysing it again (not measured).
+
+The total still fell by about 35%, because Phase 2's per-agent filtering more than covers what Phase 4 added.
+
+| Data sent to the LLM | Phase 0 (baseline) | Today (after Phases 2 and 4) |
 |---|---|---|
 | Technical agent | ~1,900 tok (shared blob) | **~280 tok (−85%)** |
 | Fundamental agent | ~1,900 tok | **~520 tok (−72%)** |
