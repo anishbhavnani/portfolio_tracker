@@ -21,7 +21,7 @@ There is no linter, formatter or type checker configured.
 
 Claude Code skills in `.claude/skills/`: `/analyze-stock <TICKER>` (runs `scripts/analyze.py` and summarises the decision) and `/add-agent <name>` (checklist for adding a sub-agent). These are separate from the *app's* agent skills in `agents/skills/`.
 
-On this Windows machine, outbound HTTPS from Python (yfinance) and git can fail with "unable to get local issuer certificate". It's a local certificate-store problem: don't disable verification. For git, `-c http.sslBackend=schannel` works.
+**HTTPS behind antivirus or a proxy:** AVG/Avast Web Shield (and corporate proxies) re-sign TLS with their own root, which lives in the Windows store but not in certifi. `certs.py` (called first thing in `config.py`) builds `data/ca-bundle.pem` = certifi + Windows trusted roots and sets `SSL_CERT_FILE` / `CURL_CA_BUNDLE` / `REQUESTS_CA_BUNDLE`, with verification still on. curl_cffi (yfinance) reads these **once at import**, so any module that imports yfinance, requests or feedparser must `import config` first. Opt out with `USE_SYSTEM_CERTS=0`. Never disable verification. Git uses `http.sslBackend=schannel` (set globally).
 
 ## Architecture
 

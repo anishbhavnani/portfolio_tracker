@@ -1,5 +1,6 @@
 """News in 6 categories via Google News RSS (feedparser) + yfinance headlines. Persisted to DB.
 Categories: stock, industry, geopolitical, peer, supplier_customer, cross_industry"""
+import config  # noqa: F401  (first: sets the CA bundle before yfinance/curl_cffi load; see certs.py)
 import urllib.parse
 import feedparser
 from services.sentiment import sentiment

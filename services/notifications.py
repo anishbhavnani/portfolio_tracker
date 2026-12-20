@@ -1,4 +1,5 @@
 """WhatsApp (Twilio if configured, else queued + wa.me link) and Telegram (Bot API, free)."""
+import config  # noqa: F401  (first: sets the CA bundle before yfinance/curl_cffi load; see certs.py)
 import requests
 from config import TELEGRAM_BOT_TOKEN, TWILIO_ACCOUNT_SID, TWILIO_AUTH_TOKEN, TWILIO_WHATSAPP_FROM
 from db.database import get_session

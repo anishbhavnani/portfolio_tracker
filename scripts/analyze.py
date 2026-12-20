@@ -48,7 +48,7 @@ def main(argv=None):
 
     print(f"{a.symbol} — {a.company_name}  ({'cached' if from_cache else 'fresh'}, {a.generated_by}, {str(a.analyzed_at)[:19]})")
     print(f"DECISION: {a.recommendation}   direction {a.direction}   confidence {a.confidence * 100:.0f}%")
-    print(f"Price {a.current_price} {a.currency} → 30d {a.predicted_price_30d} by {a.target_date_30d} ({a.expected_return_pct_30d:+.1f}%)"
+    print(f"Price {round(a.current_price or 0, 2)} {a.currency} → 30d {a.predicted_price_30d} by {a.target_date_30d} ({a.expected_return_pct_30d:+.1f}%)"
           f" · 90d {a.predicted_price_90d} by {a.target_date_90d} ({a.expected_return_pct_90d:+.1f}%)")
     if execution:
         print("Plan: " + " → ".join("[" + " ∥ ".join(w) + "]" for w in execution.get("waves", [])))

@@ -1,4 +1,5 @@
 """1-year price history + symbol resolution via yfinance. Persists to DB."""
+import config  # noqa: F401  (first: sets the CA bundle before yfinance/curl_cffi load; see certs.py)
 import datetime as dt
 import yfinance as yf
 from db.database import get_session

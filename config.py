@@ -6,6 +6,9 @@ BASE_DIR = Path(__file__).resolve().parent
 load_dotenv(BASE_DIR / ".env")
 (BASE_DIR / "data").mkdir(exist_ok=True)
 
+from certs import use_system_certificates  # noqa: E402
+CA_BUNDLE = use_system_certificates(BASE_DIR / "data")  # trust Windows roots (antivirus/proxy TLS scanning); see certs.py
+
 DATABASE_URL = os.getenv("DATABASE_URL", f"sqlite:///{BASE_DIR / 'data' / 'stocks.db'}")
 ANALYSIS_TTL_HOURS = float(os.getenv("ANALYSIS_TTL_HOURS", "6"))
 LLM_MODEL = os.getenv("LLM_MODEL", "gpt-4o-mini")

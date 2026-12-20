@@ -145,6 +145,22 @@ def test_slow_or_failing_llm_agent_falls_back_to_rules(monkeypatch):
     assert out["generated_by"] == "multi-agent-mixed"
 
 
+def test_system_cert_bundle(tmp_path, monkeypatch):
+    import sys
+    from certs import use_system_certificates, ENV_VARS
+    monkeypatch.setenv("SSL_CERT_FILE", "user-choice.pem")  # user's own setting always wins
+    assert use_system_certificates(tmp_path) == ""
+    for v in ENV_VARS:
+        monkeypatch.delenv(v, raising=False)
+    path = use_system_certificates(tmp_path)
+    if sys.platform == "win32":
+        text = open(path, encoding="ascii").read()
+        assert "Windows trusted roots" in text and text.count("BEGIN CERTIFICATE") > 100
+        assert all(__import__("os").environ[v] == path for v in ENV_VARS)
+    else:
+        assert path == ""
+
+
 def test_auth_roundtrip(tmp_path, monkeypatch):
     monkeypatch.setenv("DATABASE_URL", f"sqlite:///{tmp_path}/t.db")
     # fresh engine import path: use existing app DB instead to keep simple
