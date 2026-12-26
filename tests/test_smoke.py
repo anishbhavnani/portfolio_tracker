@@ -302,6 +302,35 @@ def test_market_report_includes_peers_and_chain():
     assert "**PEER**" in rep and "**SHORT**, confidence 61%" in rep and "Foxconn" in rep
 
 
+def test_chart_ranges_trim_live_data():
+    import pandas as pd
+    from services.market_data import CHART_RANGES, shape_chart
+    assert list(CHART_RANGES) == ["5m", "30m", "1D", "5D", "1M", "3M", "6M", "1Y", "5Y"]
+    def hist(idx):
+        n = len(idx); c = [100.0 + i * 0.1 for i in range(n)]
+        return pd.DataFrame({"Open": c, "High": [v + 1 for v in c], "Low": [v - 1 for v in c], "Close": c, "Volume": [1000] * n}, index=idx)
+    # two NSE sessions of 1-minute bars (tz-aware, like yfinance)
+    idx = pd.date_range("2026-12-23 09:15", periods=375, freq="1min", tz="Asia/Kolkata").append(
+          pd.date_range("2026-12-24 09:15", periods=375, freq="1min", tz="Asia/Kolkata"))
+    five, thirty, day = shape_chart(hist(idx), "5m"), shape_chart(hist(idx), "30m"), shape_chart(hist(idx), "1D")
+    assert len(five) == 5 and len(thirty) == 30 and len(day) == 375
+    assert five["ts"].iloc[-1] == pd.Timestamp("2026-12-24 15:29") and day["ts"].dt.date.nunique() == 1
+    assert {"ts", "open", "high", "low", "close", "volume"} <= set(five.columns)
+    # daily range: SMAs computed on the warm-up history, so they exist from the first visible bar
+    daily = shape_chart(hist(pd.bdate_range("2025-01-01", "2026-12-24")), "1M")
+    assert 20 <= len(daily) <= 24 and daily["SMA200"].notna().all()
+    assert shape_chart(None, "1Y").empty and shape_chart(hist(pd.DatetimeIndex([])), "5Y").empty
+
+
+def test_nse_listings_and_search_labels(tmp_path):
+    from services.stock_search import load_nse_listings, option_label
+    items = load_nse_listings()
+    assert len(items) > 2000 and len({i["symbol"] for i in items}) == len(items)
+    rel = next(i for i in items if i["code"] == "RELIANCE")
+    assert rel["symbol"] == "RELIANCE.NS" and "Reliance" in rel["name"] and option_label(rel).startswith("RELIANCE · ")
+    assert load_nse_listings(str(tmp_path / "missing.csv")) == []
+
+
 def test_auth_roundtrip(tmp_path, monkeypatch):
     monkeypatch.setenv("DATABASE_URL", f"sqlite:///{tmp_path}/t.db")
     # fresh engine import path: use existing app DB instead to keep simple
