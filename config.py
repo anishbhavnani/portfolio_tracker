@@ -19,6 +19,8 @@ TWILIO_AUTH_TOKEN = os.getenv("TWILIO_AUTH_TOKEN", "")
 TWILIO_WHATSAPP_FROM = os.getenv("TWILIO_WHATSAPP_FROM", "whatsapp:+14155238886")
 APP_SECRET = os.getenv("APP_SECRET", "dev-secret-change-me")
 ALLOW_SIGNUP = os.getenv("ALLOW_SIGNUP", "false").strip().lower() in ("1", "true", "yes")  # sign-up hidden unless enabled
+# Demo mode (default): no login page; every visitor shares one demo account with a seeded wishlist and portfolio.
+REQUIRE_LOGIN = os.getenv("REQUIRE_LOGIN", "false").strip().lower() in ("1", "true", "yes")
 
 
 def has_llm_key() -> bool:

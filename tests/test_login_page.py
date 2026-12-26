@@ -1,4 +1,4 @@
-"""Login page: sign-up hidden, arithmetic human check, no technical details on failure. Network-free."""
+"""Login page (REQUIRE_LOGIN=true): sign-up hidden, arithmetic human check, no technical details on failure. Network-free."""
 import os
 import sys
 
@@ -30,6 +30,8 @@ def file_db(tmp_path, monkeypatch):
     monkeypatch.setattr(dbm, "engine", engine)
     monkeypatch.setattr(dbm, "SessionLocal", sessionmaker(bind=engine, autoflush=False, autocommit=False))
     dbm.init_db()
+    import config
+    monkeypatch.setattr(config, "REQUIRE_LOGIN", True)  # these tests cover the login page; demo mode (the default) has none
     from db.auth import signup
     signup("Login Tester", "tester@example.com", "correct-horse")
     return engine
@@ -86,3 +88,23 @@ def test_signup_tab_returns_when_enabled(file_db, monkeypatch):
     monkeypatch.setattr(config, "ALLOW_SIGNUP", True)
     at = _app()
     assert [t.label for t in at.tabs] == ["🔐 Sign in", "✨ Create account"]
+
+
+def test_demo_mode_opens_landing_without_login(file_db, monkeypatch):
+    import config
+    monkeypatch.setattr(config, "REQUIRE_LOGIN", False)
+    at = _app()
+    assert not at.exception and "captcha" not in at.session_state
+    assert at.session_state["user"]["email"] == "demo@agentic-portfolio.local"
+    page = " ".join(str(m.value) for m in at.markdown)
+    assert "Agentic Portfolio" in page and "Meet the agent team" in page and "not financial advice" in page
+    from services.demo import DEMO_WISHLIST, DEMO_PORTFOLIO, ensure_demo_user
+    from db.database import get_session
+    from db.models import WishlistItem, PortfolioItem
+    uid = ensure_demo_user()["id"]  # second call reuses the same user and does not seed twice
+    s = get_session()
+    try:
+        assert [w.symbol for w in s.query(WishlistItem).filter_by(user_id=uid).order_by(WishlistItem.id)] == DEMO_WISHLIST
+        assert [p.symbol for p in s.query(PortfolioItem).filter_by(user_id=uid).order_by(PortfolioItem.id)] == DEMO_PORTFOLIO
+    finally:
+        s.close()

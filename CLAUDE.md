@@ -4,7 +4,7 @@ Guidance for Claude Code when working in this repository. See `README.md` for th
 
 ## What this is
 
-A Streamlit app ("Track Stocks") for building a stock portfolio and analysing stocks with a **multi-agent system**. A parent agent collects the data once and hands each specialist sub-agent its slice. Sub-agents run in dependency waves (parallel within a wave), and the parent consolidates their reports into **BUY / SELL / SHORT / HOLD**. Each agent is defined by a skill file. Without an LLM key or CrewAI, rule-based versions of the same agents run, so the app always works.
+A Streamlit app ("Agentic Portfolio", formerly "Track Stocks") for building a stock portfolio and analysing stocks with a **multi-agent system**. A parent agent collects the data once and hands each specialist sub-agent its slice. Sub-agents run in dependency waves (parallel within a wave), and the parent consolidates their reports into **BUY / SELL / SHORT / HOLD**. Each agent is defined by a skill file. Without an LLM key or CrewAI, rule-based versions of the same agents run, so the app always works.
 
 ## Commands
 
@@ -15,6 +15,7 @@ python -m streamlit run app.py                     # run the app (Windows: run.b
 python -m pytest tests -v                          # network-free smoke tests
 python -m pytest tests/test_smoke.py::test_indicators -v   # single test
 python scripts/analyze.py AAPL [--llm] [--force] [--json] [--reports]   # run the pipeline from the CLI (needs network)
+python scripts/update_listings.py                  # refresh assets/nse_equities.csv from NSE (needs network)
 ```
 
 There is no linter, formatter or type checker configured.
@@ -26,7 +27,9 @@ Claude Code skills in `.claude/skills/`: `/analyze-stock <TICKER>` (runs `script
 ## Architecture
 
 ```
-app.py (Streamlit pages; agent list, waves and about-page table are built from the skill files)
+app.py (Streamlit pages; agent list, waves, landing-page agent cards/graph and about-page table are built from the skill files)
+  │    top menu (st.navigation position="top"): Home (landing) · Stock analysis (?symbol=) · Wishlist · My Portfolio · How it works (+ Alerts if REQUIRE_LOGIN)
+  │    search bar (every page): services/stock_search.py, NSE list in assets/nse_equities.csv + Yahoo search for BSE → open_stock()
   └─ services/pipeline.py: analyze_stock()       cache check → collect → parent agent → save → notify
        ├─ services/orchestrator.py
        │    ├─ collect_data()   fetches everything ONCE into a "bundle" dict (yfinance, news, insider, fundamentals, peers)
@@ -39,7 +42,8 @@ app.py (Streamlit pages; agent list, waves and about-page table are built from t
             │                  └─ on no-LLM / error / timeout → deterministic.ANALYSTS[name]
             └─ parent skill gets ALL sub-agent reports → LLM must end with a `DECISION: {json}` line
                  (parse_decision); if missing/invalid → deterministic.decide()
-ui.py  CSS + HTML components; every interpolated value goes through ui.esc (html.escape). Prefer `width="stretch"` over the deprecated use_container_width.
+services/demo.py  demo mode (REQUIRE_LOGIN=false, default): one shared demo user, seeded wishlist + portfolio
+ui.py  CSS + HTML components (incl. landing-page cards); every interpolated value goes through ui.esc (html.escape). Prefer `width="stretch"` over the deprecated use_container_width.
 db/  SQLAlchemy models + SQLite session (database.py), pbkdf2 auth (auth.py)
 config.py  every env var; has_llm_key()
 ```
@@ -66,7 +70,9 @@ Key contracts. Keep them in sync when changing any of them:
 
 - **Graceful degradation is deliberate.** Network, yfinance, CrewAI and notification failures are caught and the code falls back to something else; they should not crash the UI. One agent failing falls back to rules for that agent only. Keep this pattern. Never make `crewai` a hard import at module level: import it inside functions.
 - Agent threads must not touch the DB. They receive data via `context_for` (SQLite + threads). Timed-out threads are abandoned, not killed.
-- **Analysis cache is shared across users.** `pipeline.is_fresh` reuses the newest `Analysis` row for a symbol for `ANALYSIS_TTL_HOURS`. `force=True` bypasses it. Analysis is portfolio-only, and the UI enforces that, not the pipeline.
+- **Analysis cache is shared across users.** `pipeline.is_fresh` reuses the newest `Analysis` row for a symbol for `ANALYSIS_TTL_HOURS`. `force=True` bypasses it. Any searched stock can be analysed from its Stock analysis page. The Wishlist page scores stocks with `peer_review.review_peers` (a fresh full analysis if one exists, else the quick screen), cached 30 min.
+- **Demo mode is the default.** With `REQUIRE_LOGIN=false` there is no login page, every visitor shares the demo account from `services/demo.py`, the Alerts page is hidden and analyses don't send notifications. `tests/test_login_page.py` sets `REQUIRE_LOGIN=True` to test the login page.
+- `assets/nse_equities.csv` is NSE's official equity list; refresh it with `python scripts/update_listings.py`. BSE blocks scripted downloads of its list, so BSE stocks are found through Yahoo search.
 - Symbols are stored *resolved* (e.g. `RELIANCE.NS`). Resolving needs network access.
 - `config.py` reads `.env` at import time and `db/database.py` creates the engine at import time. To use a different DB in tests, set `DATABASE_URL` **before** importing them (`tests/test_smoke.py` sets `sqlite:///:memory:`).
 - The default DB is `sqlite:///data/stocks.db`. `config.py` creates `data/` at import time. A relative `DATABASE_URL` (as in `.env.example`) depends on the working directory, so run the app from the repo root.
