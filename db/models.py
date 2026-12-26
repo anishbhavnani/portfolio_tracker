@@ -32,6 +32,16 @@ class PortfolioItem(Base):
     added_at = Column(DateTime(timezone=True), default=utcnow)
 
 
+class WishlistItem(Base):
+    """Stocks a user is watching (not held). Shown with a decision, confidence and chart on the Wishlist page."""
+    __tablename__ = "wishlist_items"
+    __table_args__ = (UniqueConstraint("user_id", "symbol", name="uq_wishlist_user_symbol"),)
+    id = Column(Integer, primary_key=True)
+    user_id = Column(Integer, ForeignKey("users.id"), nullable=False, index=True)
+    symbol = Column(String(32), nullable=False, index=True)
+    added_at = Column(DateTime(timezone=True), default=utcnow)
+
+
 class PriceHistory(Base):
     __tablename__ = "price_history"
     __table_args__ = (UniqueConstraint("symbol", "trade_date", name="uq_sym_date"),)

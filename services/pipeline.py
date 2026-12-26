@@ -73,7 +73,7 @@ def analyze_stock(symbol, user=None, use_crew=True, force=False, notify=True):
                    f"Price {p['current_price']} → 30d ~{p['predicted_price_30d']} by {p['target_date_30d']} ({p['expected_return_pct_30d']:+.1f}%), "
                    f"90d ~{p['predicted_price_90d']} ({p['expected_return_pct_90d']:+.1f}%). Confidence {decision['confidence']*100:.0f}%.\n"
                    f"Plan: {(decision.get('plan') or {}).get('summary', '')}\n"
-                   f"Open Track Stocks to see every agent's report.")
+                   f"Open Agentic Portfolio to see every agent's report.")
             user_row = _fresh_user(user)
             notify_user(user_row, msg, symbol)
         except Exception:
