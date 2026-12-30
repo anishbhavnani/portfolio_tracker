@@ -18,7 +18,22 @@ TWILIO_ACCOUNT_SID = os.getenv("TWILIO_ACCOUNT_SID", "")
 TWILIO_AUTH_TOKEN = os.getenv("TWILIO_AUTH_TOKEN", "")
 TWILIO_WHATSAPP_FROM = os.getenv("TWILIO_WHATSAPP_FROM", "whatsapp:+14155238886")
 APP_SECRET = os.getenv("APP_SECRET", "dev-secret-change-me")
-ALLOW_SIGNUP = os.getenv("ALLOW_SIGNUP", "false").strip().lower() in ("1", "true", "yes")  # sign-up hidden unless enabled
+ALLOW_SIGNUP = os.getenv("ALLOW_SIGNUP", "true").strip().lower() in ("1", "true", "yes")  # set false to hide sign-up
+# Brute-force limits: LOGIN_MAX_FAILURES failed logins per email (or 4x that per IP) within LOGIN_LOCK_MINUTES lock it for
+# LOGIN_LOCK_MINUTES; at most SIGNUP_MAX_PER_HOUR new accounts per IP (or per browser session if the IP is unknown).
+LOGIN_MAX_FAILURES = int(os.getenv("LOGIN_MAX_FAILURES", "5"))
+LOGIN_LOCK_MINUTES = int(os.getenv("LOGIN_LOCK_MINUTES", "15"))
+SIGNUP_MAX_PER_HOUR = int(os.getenv("SIGNUP_MAX_PER_HOUR", "5"))
+# Email verification after sign-up: a 6-digit code, valid VERIFY_CODE_MINUTES. Sent over SMTP (TLS, certificate checked).
+# Without SMTP_HOST the code is written to the server log instead (local development only).
+EMAIL_VERIFICATION = os.getenv("EMAIL_VERIFICATION", "true").strip().lower() in ("1", "true", "yes")
+VERIFY_CODE_MINUTES = int(os.getenv("VERIFY_CODE_MINUTES", "15"))
+SMTP_HOST = os.getenv("SMTP_HOST", "").strip()
+SMTP_PORT = int(os.getenv("SMTP_PORT", "587"))
+SMTP_USER = os.getenv("SMTP_USER", "").strip()
+SMTP_PASSWORD = os.getenv("SMTP_PASSWORD", "")
+SMTP_FROM = os.getenv("SMTP_FROM", "").strip() or SMTP_USER
+SMTP_SSL = os.getenv("SMTP_SSL", "false").strip().lower() in ("1", "true", "yes")  # true = implicit TLS (port 465); false = STARTTLS
 # Demo mode (default): no login page; every visitor shares one demo account with a seeded wishlist and portfolio.
 REQUIRE_LOGIN = os.getenv("REQUIRE_LOGIN", "false").strip().lower() in ("1", "true", "yes")
 

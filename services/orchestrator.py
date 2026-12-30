@@ -100,11 +100,14 @@ def llm_context(bundle) -> dict:
 
 def context_dict_for(bundle, keys, max_chars=14000) -> dict:
     """The stock's identity plus only the requested slices: exactly what one agent sees.
+    Every string goes through the prompt-injection guard (services/prompt_guard.py) first.
     If too large, the longest lists are halved until it fits (keeps the JSON valid, unlike cutting the string)."""
+    from services.prompt_guard import guard_context
     full = llm_context(bundle)
     ctx = {"symbol": bundle["symbol"], "company": bundle["company_name"], "currency": bundle["currency"],
            "current_price": bundle["prediction"]["current_price"]}
     ctx.update({k: full[k] for k in keys})
+    ctx = guard_context(ctx, bundle["symbol"])
 
     def lists(d):
         for k, v in d.items():

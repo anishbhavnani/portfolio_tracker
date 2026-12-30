@@ -28,7 +28,8 @@ Claude Code skills in `.claude/skills/`: `/analyze-stock <TICKER>` (runs `script
 
 ```
 app.py (Streamlit pages; agent list, waves, landing-page agent cards/graph and about-page table are built from the skill files)
-  │    top menu (st.navigation position="top"): Home (landing) · Stock analysis (?symbol=) · Wishlist · My Portfolio · How it works (+ Alerts if REQUIRE_LOGIN)
+  │    top menu (st.navigation position="top"): Home (landing) · Stock analysis (?symbol=) · Ask · Wishlist · My Portfolio · How it works (+ Alerts once logged in)
+  │    top right: account_menu(): Log in / Sign up dialogs for guests, or the user's menu with Log out
   │    search bar (every page): services/stock_search.py, NSE list in assets/nse_equities.csv + Yahoo search for BSE → open_stock()
   └─ services/pipeline.py: analyze_stock()       cache check → collect → parent agent → save → notify
        ├─ services/orchestrator.py
@@ -42,7 +43,13 @@ app.py (Streamlit pages; agent list, waves, landing-page agent cards/graph and a
             │                  └─ on no-LLM / error / timeout → deterministic.ANALYSTS[name]
             └─ parent skill gets ALL sub-agent reports → LLM must end with a `DECISION: {json}` line
                  (parse_decision); if missing/invalid → deterministic.decide()
-services/demo.py  demo mode (REQUIRE_LOGIN=false, default): one shared demo user, seeded wishlist + portfolio
+services/demo.py  demo mode (REQUIRE_LOGIN=false, default): one shared demo (guest) user, seeded wishlist + portfolio; seed_new_user() seeds sign-ups
+services/human_check.py  add/subtract challenge + challenge_image() (distorted PNG via Pillow); used by login and sign-up
+db/auth.py  pbkdf2 + brute-force limits (auth_attempts table): email lock after LOGIN_MAX_FAILURES, IP lock at 4x, sign-up cap per IP/hour
+services/email_verify.py + email_service.py  6-digit email code after sign-up (hash stored, expiry, 5 tries, resend cooldown); SMTP or server log
+services/stock_search.py  stock_listings table (seeded from assets/nse_equities.csv, BSE added from Yahoo search); classify_query / resolve_listed gate every query
+services/chatbot.py + chat_tools.py  the Ask page: understand() classifies intent first (rules, no LLM) -> one read-only tool for ONE listed stock, live from Yahoo / Google News
+services/prompt_guard.py  cleans every string in an agent's data slice and removes instruction-like text (called from orchestrator.context_dict_for)
 ui.py  CSS + HTML components (incl. landing-page cards); every interpolated value goes through ui.esc (html.escape). Prefer `width="stretch"` over the deprecated use_container_width.
 db/  SQLAlchemy models + SQLite session (database.py), pbkdf2 auth (auth.py)
 config.py  every env var; has_llm_key()
@@ -71,7 +78,12 @@ Key contracts. Keep them in sync when changing any of them:
 - **Graceful degradation is deliberate.** Network, yfinance, CrewAI and notification failures are caught and the code falls back to something else; they should not crash the UI. One agent failing falls back to rules for that agent only. Keep this pattern. Never make `crewai` a hard import at module level: import it inside functions.
 - Agent threads must not touch the DB. They receive data via `context_for` (SQLite + threads). Timed-out threads are abandoned, not killed.
 - **Analysis cache is shared across users.** `pipeline.is_fresh` reuses the newest `Analysis` row for a symbol for `ANALYSIS_TTL_HOURS`. `force=True` bypasses it. Any searched stock can be analysed from its Stock analysis page. The Wishlist page scores stocks with `peer_review.review_peers` (a fresh full analysis if one exists, else the quick screen), cached 30 min.
-- **Demo mode is the default.** With `REQUIRE_LOGIN=false` there is no login page, every visitor shares the demo account from `services/demo.py`, the Alerts page is hidden and analyses don't send notifications. `tests/test_login_page.py` sets `REQUIRE_LOGIN=True` to test the login page.
+- **Demo mode is the default.** With `REQUIRE_LOGIN=false` there is no login wall: visitors share the demo account from `services/demo.py` (`user["guest"] is True`) until they use Log in / Sign up at the top right (st.dialog, opened via `session_state["auth_dialog"]`). Guests don't see Alerts and their analyses don't send notifications. `tests/test_login_page.py` sets `REQUIRE_LOGIN=True` / `ALLOW_SIGNUP=False` for the login-page tests.
+- **Only listed stocks get through.** Search, `?symbol=` and the portfolio add form call `stock_search.classify_query` / `resolve_listed` first. A query that isn't a listed NSE/BSE stock gets `not_stock_message()` and nothing else runs. Don't add paths that fetch data or call agents for an unchecked symbol.
+- **The chatbot is read-only and live-only.** `chat_tools` must not import `db`, `sqlalchemy`, `pipeline`, `news_service`, `market_data` or `fundamentals` (they write to the DB); a test checks this, and another asserts the chat runs only `SELECT ... FROM stock_listings`. It never reads stored analyses, agent reports, cached news or logs. Downloads are one row for the last complete traded date. BUY/SELL/HOLD is not answered in chat (it points to the Stock analysis page). New topics go through `understand()` first; add refusal cases to `tests/test_chatbot.py`.
+- **Agents get no tools and no DB.** `run_llm_agent` passes `tools=[]`; agents see only the guarded JSON slice inside `<data>` tags plus `UNTRUSTED_NOTE`. Any new untrusted text must flow through `context_dict_for` so `prompt_guard` sees it. Upstream reports pass through `clean_report` (DECISION lines dropped).
+- **New accounts are unverified** until the emailed code is entered (an `email_verifications` row with `verified_at` NULL, written in the same transaction as the user). Accounts with no row (older ones, demo) count as verified.
+- **Human check:** the sum is shown only as a picture (`human_check.challenge_image`), never as text, label or alt text; the answer stays in session state and every attempt issues a new question. Keep it that way.
 - `assets/nse_equities.csv` is NSE's official equity list; refresh it with `python scripts/update_listings.py`. BSE blocks scripted downloads of its list, so BSE stocks are found through Yahoo search.
 - Symbols are stored *resolved* (e.g. `RELIANCE.NS`). Resolving needs network access.
 - `config.py` reads `.env` at import time and `db/database.py` creates the engine at import time. To use a different DB in tests, set `DATABASE_URL` **before** importing them (`tests/test_smoke.py` sets `sqlite:///:memory:`).

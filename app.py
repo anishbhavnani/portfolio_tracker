@@ -1,12 +1,13 @@
 """Agentic Portfolio — Streamlit UI (multi-agent stock analyzer for NSE / BSE).
 
 Run:  streamlit run app.py
-Top menu: Home (landing) · Stock analysis · Wishlist · My Portfolio · How it works (+ Alerts when REQUIRE_LOGIN=true).
+Top menu: Home (landing) · Stock analysis · Ask (chatbot) · Wishlist · My Portfolio · How it works (+ Alerts once logged in).\nTop right: Log in / Sign up dialogs, both behind Google reCAPTCHA v2 (or the arithmetic check without keys).
 The search box (top centre) finds any NSE / BSE stock and opens its Stock analysis page.
-Demo mode (REQUIRE_LOGIN=false, default): no login page; every visitor uses one shared demo account.
+Demo mode (REQUIRE_LOGIN=false, default): no login wall; guests share one demo account until they log in or sign up.
 Fresh analyses are shared across users (DB cache).
 """
 import logging
+import secrets
 
 import streamlit as st
 import pandas as pd
@@ -16,15 +17,20 @@ log = logging.getLogger("track_stocks")
 st.set_page_config(page_title="Agentic Portfolio — AI stock analysis", page_icon="assets/logo_icon.svg", layout="wide")
 
 from db.database import init_db, get_session
-from db.auth import signup, login
+from db.auth import signup, login, login_lock_minutes, lock_message, record_attempt
 from db.models import User, PortfolioItem, WishlistItem, Analysis, PriceHistory, NewsArticle, InsiderTx, NotificationLog
-from services.market_data import resolve_symbol
 from services.peers_crossindustry import CROSS_INDUSTRY
 from config import has_llm_key, ANALYSIS_TTL_HOURS, LLM_MODEL, ALLOW_SIGNUP, REQUIRE_LOGIN
-from services.human_check import new_challenge, is_correct
+from services.human_check import new_challenge, is_correct, challenge_image
+import config
 import ui
 
 init_db()
+from services.stock_search import sync_listings, classify_query, resolve_listed
+try:
+    sync_listings()  # NSE list -> stock_listings table (no-op once in sync)
+except Exception:
+    log.exception("Could not sync the stock listings")
 ui.inject_css()
 
 from agents.skill_loader import load_skills, plan_waves, parent_skill
@@ -41,7 +47,7 @@ NEWS_LABELS = {"stock": "Stock news", "industry": "Industry news", "geopolitical
 def current_user():
     if not REQUIRE_LOGIN and "user" not in st.session_state:  # demo mode: no login page
         from services.demo import ensure_demo_user
-        st.session_state["user"] = ensure_demo_user()
+        st.session_state["user"] = {**ensure_demo_user(), "guest": True}
     return st.session_state.get("user")
 
 
@@ -84,18 +90,21 @@ def _toggle_item(model, symbol, add):
 
 
 # ---------------- Stock search ----------------
-@st.cache_data(show_spinner=False)
+@st.cache_data(ttl=600, show_spinner=False)
 def _listings():
-    """(label -> symbol, symbol -> name) for every NSE-listed equity."""
-    from services.stock_search import load_nse_listings, option_label
-    items = load_nse_listings()
+    """(label -> symbol, symbol -> name) for every listed stock in the stock_listings table."""
+    from services.stock_search import all_listings, option_label
+    items = all_listings()
     return {option_label(i): i["symbol"] for i in items}, {i["symbol"]: i["name"] for i in items}
 
 
 @st.cache_data(ttl=3600, show_spinner=False)
-def _yahoo_search(query):
-    from services.stock_search import search_yahoo
-    return search_yahoo(query)
+def _classify(query):
+    """Is the query about a listed NSE / BSE stock? See stock_search.classify_query."""
+    out = classify_query(query)
+    if out["ok"]:
+        _listings.clear()  # Yahoo may have added BSE stocks to the table
+    return out
 
 
 def open_stock(symbol):
@@ -118,8 +127,12 @@ def search_bar():
     query = st.session_state.get("search_query")
     if query:
         with st.container(border=True):
-            results = _yahoo_search(query)
-            st.caption(f"Matches on NSE and BSE for “{query}”" if results else f"No NSE / BSE stock found for “{query}”.")
+            found = _classify(query)
+            results = found.get("results", [])
+            if found["ok"]:
+                st.caption(f"Listed stocks matching “{query}”")
+            else:  # not a stock question: say so and stop here (nothing is fetched or sent to the agents)
+                st.warning(found["message"], icon="🔎")
             for i, r in enumerate(results):
                 if st.button(f"{r['code']} · {r['name']} · {r['exchange']}", key=f"sr_{i}_{r['symbol']}", width="stretch"):
                     open_stock(r["symbol"])
@@ -160,61 +173,208 @@ def load_detail_from_db(symbol):
 
 
 # ---------------- Auth ----------------
+# Log in / Sign up sit at the top right (dialogs) in demo mode, and on the full-page auth_page when REQUIRE_LOGIN=true.
+# Both are protected by an add / subtract question drawn as a distorted picture (services/human_check.py).
+AUTH_STATE = ("captcha", "captcha_signup", "login_error", "signup_error", "auth_dialog", "pending_verify", "verify_error", "verify_info")
+
+
 def _login_user(u):
-    st.session_state.pop("captcha", None)
-    st.session_state.pop("login_error", None)
-    st.session_state["user"] = {"id": u.id, "name": u.name, "email": u.email}
+    for k in AUTH_STATE:
+        st.session_state.pop(k, None)
+    st.session_state["user"] = {"id": u.id, "name": u.name, "email": u.email, "guest": False}
     st.rerun()
 
 
-def _fail_login(message):
-    """Show a plain message after the rerun, with a fresh human-check question."""
-    st.session_state["login_error"] = message
-    st.session_state["captcha"] = new_challenge()
+def _start_verification(u):
+    """Email a code to a new / unverified account and switch the dialog to the code step (not logged in yet)."""
+    from services.email_verify import send_code
+    try:
+        status, msg = send_code(u.id, u.email, u.name)
+    except Exception:
+        log.exception("Could not issue a verification code")
+        status, msg = "failed", "We couldn't send the email right now. Please try “Resend code” in a minute."
+    if status == "wait":  # a code went out moments ago: ask for that one
+        status, msg = "sent", "Enter the code we just emailed you."
+    for k in ("login_error", "signup_error", "verify_error", "verify_info"):
+        st.session_state.pop(k, None)
+    st.session_state["pending_verify"] = {"id": u.id, "name": u.name, "email": u.email}
+    st.session_state["verify_error" if status == "failed" else "verify_info"] = msg
+    st.session_state["auth_dialog"] = "verify"
     st.rerun()
+
+
+def _verify_form():
+    from types import SimpleNamespace
+    from services.email_verify import check_code, send_code, mask_email
+    pv = st.session_state.get("pending_verify")
+    if not pv:
+        st.info("Nothing to verify. Please log in."); return
+    st.caption(f"Account: {mask_email(pv['email'])}")
+    if st.session_state.get("verify_info"):
+        st.info(st.session_state["verify_info"], icon="📧")
+    n = st.session_state.get("vf_n", 0)
+    code = st.text_input("Verification code", max_chars=6, placeholder="6-digit code from the email", key=f"vf_code_{n}")
+    if st.session_state.get("verify_error"):
+        st.error(st.session_state["verify_error"])
+    c1, c2 = st.columns(2)
+    if c1.button("Verify", type="primary", width="stretch", key="vf_submit"):
+        ok, msg = check_code(pv["id"], code)
+        if ok:
+            _login_user(SimpleNamespace(**pv))
+        st.session_state["verify_error"] = msg; st.session_state["vf_n"] = n + 1; st.rerun()
+    if c2.button("Resend code", width="stretch", key="vf_resend"):
+        status, msg = send_code(pv["id"], pv["email"], pv["name"])
+        st.session_state.pop("verify_error" if status in ("sent", "logged") else "verify_info", None)
+        st.session_state["verify_info" if status in ("sent", "logged") else "verify_error"] = msg
+        st.rerun()
+
+
+def _logout():
+    st.session_state.pop("user", None)  # demo mode: current_user() falls back to the shared guest account
+    st.rerun()
+
+
+def _client_key():
+    """Who is knocking, for the login / sign-up limits: the client IP, else a random id for this browser session."""
+    try:
+        ip = st.context.ip_address
+    except Exception:
+        ip = None
+    return ip if isinstance(ip, str) and ip else "session:" + st.session_state.setdefault("_sid", secrets.token_hex(8))
+
+
+def _human_check(scope):
+    """Draw the picture question for one form. Returns (verify, reset, fail_message); verify() also issues a new question."""
+    ck = "captcha" if scope == "login" else f"captcha_{scope}"
+    challenge = st.session_state.setdefault(ck, new_challenge())
+    if challenge.get("png") is None:  # draw once per question, so reruns while typing don't redraw it
+        challenge["png"] = challenge_image(challenge)
+    st.markdown("**Human check:** solve the sum in the picture")
+    c1, c2 = st.columns([1.35, 1], vertical_alignment="center")
+    c1.image(challenge["png"], width=260)
+    c2.button("↻ New question", key=f"{ck}_new", type="tertiary", on_click=lambda: st.session_state.update({ck: new_challenge()}))
+    answer = st.text_input("Your answer", placeholder="Type the answer (a number)", key=f"{ck}_{challenge['id']}")
+    def reset(): st.session_state[ck] = new_challenge()
+    def verify(): reset(); return is_correct(answer, challenge)
+    return verify, reset, "The human-check answer is wrong. Please solve the new question."
+
+
+def _fail(scope, message, reset):
+    """Show a plain message after the rerun, with a fresh human check."""
+    st.session_state[f"{scope}_error"] = message
+    reset(); st.rerun()
 
 
 def _login_form():
-    challenge = st.session_state.setdefault("captcha", new_challenge())
-    with st.form("login", border=True):
-        email = st.text_input("Email", placeholder="you@example.com")
-        pw = st.text_input("Password", type="password", placeholder="Your password")
-        human = st.text_input(f"Human check: what is {challenge['question']}?", placeholder="Type the answer", key=f"captcha_{challenge['id']}")
-        if st.session_state.get("login_error"):
-            st.error(st.session_state["login_error"])
-        if st.form_submit_button("Sign in", type="primary", width="stretch"):
-            if not email or not pw:
-                _fail_login("Enter your email and password.")
-            if not is_correct(human, challenge):
-                _fail_login("The human-check answer is wrong. Please solve the new question.")
-            try:
-                u, err = login(email, pw)
-            except Exception:  # never show internals in the browser; full traceback goes to the server log
-                log.exception("Login failed with an unexpected error")
-                u, err = None, "Sign-in is unavailable right now. Please try again later."
-            _login_user(u) if u else _fail_login(err or "Invalid email or password.")
+    email = st.text_input("Email", placeholder="you@example.com", key="li_email")
+    pw = st.text_input("Password", type="password", placeholder="Your password", key="li_pw")
+    verify, reset, human_msg = _human_check("login")
+    if st.session_state.get("login_error"):
+        st.error(st.session_state["login_error"])
+    if st.button("Sign in", type="primary", width="stretch", key="li_submit"):
+        if not email or not pw:
+            _fail("login", "Enter your email and password.", reset)
+        who = _client_key()
+        try:
+            minutes = login_lock_minutes(email, who)
+        except Exception:
+            log.exception("Login lock check failed"); minutes = 0
+        if minutes:  # locked: don't even look at the answer or the password
+            _fail("login", lock_message(minutes), reset)
+        if not verify():
+            record_attempt("login", email, who, ok=False)  # wrong human-check answers count towards the lock too
+            _fail("login", human_msg, lambda: None)
+        try:
+            u, err = login(email, pw, who)
+        except Exception:  # never show internals in the browser; full traceback goes to the server log
+            log.exception("Login failed with an unexpected error")
+            u, err = None, "Sign-in is unavailable right now. Please try again later."
+        if not u:
+            _fail("login", err or "Invalid email or password.", lambda: None)
+        from services.email_verify import needs_verification
+        _start_verification(u) if needs_verification(u.id) else _login_user(u)
 
 
 def _signup_form():
-    with st.form("signup", border=True):
-        name = st.text_input("Full name", placeholder="Jane Doe")
-        email = st.text_input("Email", placeholder="you@example.com", key="su_email")
-        c1, c2 = st.columns(2)
-        pw = c1.text_input("Password", type="password", placeholder="At least 8 characters", key="su_pw")
-        pw2 = c2.text_input("Confirm password", type="password", key="su_pw2")
-        agree = st.checkbox("I understand the analyses are model estimates, not financial advice.")
-        if st.form_submit_button("Create account", type="primary", width="stretch"):
-            if pw != pw2:
-                st.error("Passwords don't match.")
-            elif not agree:
-                st.error("Please tick the acknowledgement to continue.")
-            else:
-                try:
-                    u, err = signup(name, email, pw)
-                except Exception:
-                    log.exception("Sign-up failed with an unexpected error")
-                    u, err = None, "Sign-up is unavailable right now. Please try again later."
-                _login_user(u) if u else st.error(err)
+    name = st.text_input("Full name", placeholder="Jane Doe", key="su_name")
+    email = st.text_input("Email", placeholder="you@example.com", key="su_email")
+    c1, c2 = st.columns(2)
+    pw = c1.text_input("Password", type="password", placeholder="At least 8 characters", key="su_pw")
+    pw2 = c2.text_input("Confirm password", type="password", key="su_pw2")
+    agree = st.checkbox("I understand the analyses are model estimates, not financial advice.", key="su_agree")
+    verify, reset, human_msg = _human_check("signup")
+    if st.session_state.get("signup_error"):
+        st.error(st.session_state["signup_error"])
+    if st.button("Create account", type="primary", width="stretch", key="su_submit"):
+        if pw != pw2:
+            _fail("signup", "Passwords don't match.", reset)
+        if not agree:
+            _fail("signup", "Please tick the acknowledgement to continue.", reset)
+        if not verify():
+            _fail("signup", human_msg, lambda: None)
+        try:
+            u, err = signup(name, email, pw, _client_key())
+            if u:
+                from services.demo import seed_new_user
+                seed_new_user(u.id)
+        except Exception:
+            log.exception("Sign-up failed with an unexpected error")
+            u, err = None, "Sign-up is unavailable right now. Please try again later."
+        if not u:
+            _fail("signup", err, lambda: None)
+        _start_verification(u) if config.EMAIL_VERIFICATION else _login_user(u)
+
+
+def _close_auth_dialog():
+    for k in ("auth_dialog", "login_error", "signup_error", "pending_verify", "verify_error", "verify_info"):
+        st.session_state.pop(k, None)
+
+
+def _switch_auth(to):
+    st.session_state["auth_dialog"] = to
+    st.session_state.pop("login_error", None); st.session_state.pop("signup_error", None)
+
+
+@st.dialog("🔐 Log in", on_dismiss=_close_auth_dialog)
+def login_dialog():
+    st.caption("Log in to keep your own portfolio, wishlist and alerts. Until then you are browsing the shared demo account.")
+    _login_form()
+    if ALLOW_SIGNUP:
+        st.button("New here? Create an account", key="to_signup", type="tertiary", on_click=_switch_auth, args=("signup",))
+
+
+@st.dialog("✨ Create your account", on_dismiss=_close_auth_dialog)
+def signup_dialog():
+    st.caption("Free, takes a few seconds. Your wishlist starts with a few popular NSE stocks.")
+    _signup_form()
+    st.button("Already have an account? Log in", key="to_login", type="tertiary", on_click=_switch_auth, args=("login",))
+
+
+@st.dialog("📧 Verify your email", on_dismiss=_close_auth_dialog)
+def verify_dialog():
+    st.caption("One last step: enter the 6-digit code we emailed you. Check your spam folder if it isn't there in a minute.")
+    _verify_form()
+
+
+def account_menu(user):
+    """Top-right corner: Log in / Sign up for guests, else a menu with the user's name and Log out."""
+    if user.get("guest"):
+        cols = st.columns(2 if ALLOW_SIGNUP else 1, gap="small")
+        cols[0].button("Log in", key="open_login", width="stretch", on_click=_switch_auth, args=("login",))
+        if ALLOW_SIGNUP:
+            cols[1].button("Sign up", key="open_signup", type="primary", width="stretch", on_click=_switch_auth, args=("signup",))
+    else:
+        with st.popover(f"👤 {(user.get('name') or 'Account').split(' ')[0]}", width="stretch"):
+            st.markdown(f"**{ui.esc(user.get('name') or '')}**  \n{ui.esc(user.get('email') or '')}")
+            if st.button("↩ Log out", key="logout", width="stretch"):
+                _logout()
+    st.markdown(f"<div style='text-align:right'>{ui.mode_pill(has_llm_key(), LLM_MODEL)}</div>", unsafe_allow_html=True)
+    if user.get("guest") and st.session_state.get("auth_dialog") == "verify":
+        verify_dialog()
+    elif user.get("guest") and ALLOW_SIGNUP and st.session_state.get("auth_dialog") == "signup":
+        signup_dialog()
+    elif user.get("guest") and st.session_state.get("auth_dialog") == "login":
+        login_dialog()
 
 
 def auth_page():
@@ -224,7 +384,11 @@ def auth_page():
     with right:
         st.markdown("<div style='height:28px'></div>", unsafe_allow_html=True)
         st.markdown("## Welcome 👋")
-        if ALLOW_SIGNUP:
+        if st.session_state.get("pending_verify"):
+            st.caption("One last step: enter the 6-digit code we emailed you.")
+            _verify_form()
+            st.button("← Back to sign in", key="vf_back", type="tertiary", on_click=_close_auth_dialog)
+        elif ALLOW_SIGNUP:
             st.caption("Sign in to your portfolio, or create a free account in seconds.")
             tab_in, tab_up = st.tabs(["🔐 Sign in", "✨ Create account"])
             with tab_in:
@@ -240,10 +404,13 @@ def auth_page():
 def _add_stock_form():
     with st.form("add_stock", clear_on_submit=True, border=True):
         c1, c2 = st.columns([4, 1], vertical_alignment="bottom")
-        raw = c1.text_input("Add a stock", placeholder="e.g. RELIANCE · TCS.NS · AAPL · NVDA")
+        raw = c1.text_input("Add a stock", placeholder="NSE / BSE code, e.g. RELIANCE · TCS · HDFCBANK · 500325.BO")
         if c2.form_submit_button("＋ Add", type="primary", width="stretch") and raw.strip():
             with st.spinner(f"Looking up {raw}…"):
-                sym = resolve_symbol(raw)
+                sym = resolve_listed(raw)
+            if not sym:
+                from services.stock_search import not_stock_message
+                st.warning(not_stock_message(raw), icon="🔎"); return
             s = get_session()
             try:
                 if s.query(PortfolioItem).filter_by(user_id=current_user()["id"], symbol=sym).first():
@@ -259,6 +426,8 @@ def portfolio_page():
     first = (current_user()["name"] or "").split(" ")[0]
     ui.hero(f"Hi {first}, here's your portfolio", "Click a stock to see what every agent found, or add a new one below.",
             chips=[f"{len(SKILLS)} agents · {len(WAVES)} waves", f"Shared cache: {ANALYSIS_TTL_HOURS:g}h"])
+    if current_user().get("guest"):
+        st.caption("👋 You are browsing the shared demo portfolio. **Sign up** (top right) to build your own.")
     items = portfolio()
     if not items:
         st.info("Your portfolio is empty. Add your first ticker to get started.")
@@ -764,7 +933,15 @@ def stock_page():
             if cols[i % 4].button(f"{sym.rsplit('.', 1)[0]} · {company_name(sym)}", key=f"pick_{sym}", width="stretch"):
                 open_stock(sym)
         return
-    symbol = symbol.strip().upper()
+    raw = symbol
+    with st.spinner("Checking the stock list…"):
+        symbol = resolve_listed(raw)
+    if not symbol:  # not a listed NSE / BSE stock: no chart, no data fetch, no agents
+        from services.stock_search import not_stock_message
+        st.session_state.pop("stock", None)
+        ui.hero("Stock analysis", "Search any NSE / BSE stock in the box above.")
+        st.warning(not_stock_message(raw), icon="🔎")
+        return
     st.session_state["stock"] = symbol
     if st.query_params.get("symbol") != symbol:
         st.query_params["symbol"] = symbol
@@ -801,7 +978,7 @@ def stock_page():
             st.write(f"👥 Running agents: {plan}")
             try:
                 # Notifications only when visitors have their own accounts (demo mode shares one account).
-                analysis, bundle, from_cache = analyze_stock(symbol, user=fresh_user_row(), use_crew=use_crew, force=force, notify=REQUIRE_LOGIN)
+                analysis, bundle, from_cache = analyze_stock(symbol, user=fresh_user_row(), use_crew=use_crew, force=force, notify=not current_user().get("guest"))
                 st.session_state["last_from_cache"] = (symbol, from_cache)
                 status.update(label=("♻️ Reused a recent shared analysis" if from_cache else "✅ Fresh analysis saved"), state="complete", expanded=False)
             except Exception:
@@ -980,9 +1157,70 @@ def _screen(symbols):
     return {r["symbol"]: r for r in review_peers(list(symbols), max_peers=len(symbols))}
 
 
+# ---------------- Ask (chatbot) ----------------
+CHAT_EXAMPLES = ["TCS price", "Infosys valuation", "HDFC Bank RSI", "Reliance news", "Download ITC data"]
+CHAT_RATE = (12, 60)  # at most 12 messages per 60 seconds per browser session
+
+
+def _chat_rate_ok():
+    import time
+    now = time.time(); stamps = [t for t in st.session_state.get("chat_times", []) if now - t < CHAT_RATE[1]]
+    ok = len(stamps) < CHAT_RATE[0]
+    st.session_state["chat_times"] = stamps + ([now] if ok else [])
+    return ok
+
+
+def _chat_ask(message):
+    from services.chatbot import answer, REFUSALS
+    hist = st.session_state.setdefault("chat", [])
+    hist.append({"role": "user", "text": message[:400]})
+    if not _chat_rate_ok():
+        hist.append({"role": "assistant", "text": REFUSALS["rate"], "intent": "Rate limited", "sources": []}); return
+    try:
+        with st.spinner("Understanding your question…"):
+            hist.append({"role": "assistant", **answer(message)})
+    except Exception:
+        log.exception("Chat answer failed")
+        hist.append({"role": "assistant", "text": "Something went wrong. Please try again.", "intent": "Error", "sources": []})
+    st.session_state["chat"] = hist[-40:]  # keep the conversation short (session only, never stored)
+
+
+def chat_page():
+    ui.hero("Ask about a stock", "Questions about one listed NSE / BSE stock, answered from live source data.",
+            chips=["Read-only", "One stock per question", "Downloads: last traded date only"])
+    st.caption("Every message is classified first. Requests to change data, list everything, see logs or stored analyses, "
+               "or download full histories are refused. Answers are facts from the source, not financial advice.")
+    cols = st.columns(len(CHAT_EXAMPLES))
+    for i, ex in enumerate(CHAT_EXAMPLES):
+        if cols[i].button(ex, key=f"chat_ex_{i}", width="stretch"):
+            _chat_ask(ex)
+    prompt = st.chat_input("Ask about one stock, e.g. “TCS price” or “download Reliance data”", max_chars=400)
+    if prompt:
+        _chat_ask(prompt)
+    for i, m in enumerate(st.session_state.get("chat", [])):
+        with st.chat_message(m["role"]):
+            if m["role"] == "user":
+                st.text(m["text"])  # shown as plain text, never as markdown
+                continue
+            st.caption(f"🧭 Understood: {m.get('intent', '')}")
+            st.markdown(m["text"])
+            if m.get("links"):
+                st.caption(" · ".join(f"[{n + 1}]({u})" for n, u in enumerate(m["links"][:5]) if u.startswith("https://")))
+            if m.get("csv"):
+                fname, data, _ = m["csv"]
+                st.download_button("⬇ Download CSV (last traded date)", data, file_name=fname, mime="text/csv", key=f"chat_dl_{i}")
+            if m.get("symbol"):
+                if st.button("Open stock page →", key=f"chat_open_{i}"):
+                    open_stock(m["symbol"])
+            for src in m.get("sources", []):
+                st.caption(src)
+
+
 def wishlist_page():
     ui.hero("Wishlist", "Indian stocks you are watching, with the team's current call, its confidence and a live chart.",
             chips=["Click 📈 for the chart", "Click a row to open the stock page", "Scores refresh every 30 min"])
+    if current_user().get("guest"):
+        st.caption("👋 This is the shared demo wishlist. **Sign up** (top right) to keep your own.")
     symbols = wishlist()
     if not symbols:
         st.info("Your wishlist is empty. Search a stock above and click **☆ Add to wishlist**."); return
@@ -1138,6 +1376,7 @@ def landing_page():
 # ---------------- Main ----------------
 PAGE_HOME = st.Page(landing_page, title="Home", icon="🏠", url_path="home", default=True)
 PAGE_STOCK = st.Page(stock_page, title="Stock analysis", icon="🔍", url_path="stock")
+PAGE_CHAT = st.Page(chat_page, title="Ask", icon="💬", url_path="ask")
 PAGE_WISHLIST = st.Page(wishlist_page, title="Wishlist", icon="⭐", url_path="wishlist")
 PAGE_PORTFOLIO = st.Page(portfolio_page, title="My Portfolio", icon="📊", url_path="portfolio")
 PAGE_ABOUT = st.Page(about_page, title="How it works", icon="🧠", url_path="how-it-works")
@@ -1147,13 +1386,12 @@ st.logo("assets/logo.svg", size="large")
 if not current_user():  # only when REQUIRE_LOGIN=true
     st.navigation([st.Page(auth_page, title="Sign in", icon="🔐")], position="hidden").run()
 else:
-    pages = [PAGE_HOME, PAGE_STOCK, PAGE_WISHLIST, PAGE_PORTFOLIO, PAGE_ABOUT] + ([PAGE_ALERTS] if REQUIRE_LOGIN else [])
+    user = current_user()
+    pages = [PAGE_HOME, PAGE_STOCK, PAGE_CHAT, PAGE_WISHLIST, PAGE_PORTFOLIO, PAGE_ABOUT] + ([] if user.get("guest") else [PAGE_ALERTS])
     pg = st.navigation(pages, position="top")
     _, mid, right = st.columns([1, 2.4, 1], vertical_alignment="center")
     with mid:
         search_bar()
     with right:
-        st.markdown(f"<div style='text-align:right'>{ui.mode_pill(has_llm_key(), LLM_MODEL)}</div>", unsafe_allow_html=True)
-        if REQUIRE_LOGIN and st.button("↩ Log out", key="logout"):
-            st.session_state.pop("user", None); st.rerun()
+        account_menu(user)
     pg.run()

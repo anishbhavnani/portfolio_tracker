@@ -26,3 +26,13 @@ def ensure_demo_user():
         return {"id": u.id, "name": u.name, "email": u.email}
     finally:
         s.close()
+
+
+def seed_new_user(user_id):
+    """Start a freshly signed-up account with the demo wishlist (portfolio stays empty: it is theirs to build)."""
+    s = get_session()
+    try:
+        if not s.query(WishlistItem).filter_by(user_id=user_id).first():
+            s.add_all([WishlistItem(user_id=user_id, symbol=x) for x in DEMO_WISHLIST]); s.commit()
+    finally:
+        s.close()
