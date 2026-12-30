@@ -1,6 +1,6 @@
 # Project journey: from a single LLM crew to a reliable multi-agent system
 
-Track Stocks is a Streamlit app that analyses a stock with a team of specialist AI agents and returns **BUY / SELL / SHORT / HOLD**, together with a price plan. This document explains how the system evolved phase by phase. For each phase it covers the problem, what changed and why, and what improved. Each phase maps to real commits, so you can check out the code at any stage.
+Agentic Portfolio (formerly Track Stocks) is a Streamlit app that analyses a stock with a team of specialist AI agents and returns **BUY / SELL / SHORT / HOLD**, together with a price plan. This document explains how the system evolved phase by phase. For each phase it covers the problem, what changed and why, and what improved. Each phase maps to real commits, so you can check out the code at any stage.
 
 > Outputs are educational estimates, not financial advice.
 
@@ -11,6 +11,8 @@ Track Stocks is a Streamlit app that analyses a stock with a team of specialist 
 | 2. Multi-agent architecture | `e91d199` | Parent agent, skill files, dependency waves, structured decisions | 5 | 11 | ~1,900 |
 | 3. Developer tooling and reliability | `57988d9`, `b2f7dde` | CLI, Claude Code skills, TLS behind antivirus or a proxy | 5 | 12 | ~2,100 |
 | 4. Grounding and explainability | `7b9a55f` | Broker agent, price plan, peer review, data provenance, hardened login | 6 | 24 | ~3,500 |
+| 5. Product: Agentic Portfolio | `fbd2769`, `a14bd41`, `93b8088` | Landing page, NSE/BSE search, live charts, wishlist, demo mode | 6 | 27 | ~4,200 |
+| 6. Guardrails, accounts and chat | `b4565c0`, `23eec56` | Human check, login limits, email codes, stock gate, prompt-injection filter, read-only chatbot | 6 | 130 | ~6,000 |
 
 ---
 
@@ -121,6 +123,45 @@ It adds a new skill file with its own data slice, and needed **no changes to the
 ### 4.4 Product and security hardening
 - The UI was redesigned, and the HTML helpers escape every interpolated value.
 - Login now has an add/subtract human check (the answer stays on the server and changes on every attempt), sign-up is behind a feature flag, and users see **generic error messages**. Tracebacks go only to server logs, and `showErrorDetails = "none"`.
+
+---
+
+## Phase 5: A product people can try (`fbd2769`, `a14bd41`, PR #1)
+
+**Challenge.** The engine worked, but only someone who cloned the repo could see it, and finding a stock meant typing an exact Yahoo symbol.
+
+**Changes**
+- The app was rebuilt as **Agentic Portfolio**: a landing page that explains the agent team, a top menu, and a logo. The agent cards and the "How it works" table are generated from the skill files, so they stay in step with the agents.
+- **Search on every page** over NSE's official list of 2,663 equities, plus Yahoo symbol search to reach BSE (BSE blocks scripted downloads of its list).
+- **Live charts** from 5 minutes to 5 years, candles or line, with volume and SMAs. Streamlit fragments redraw only the chart on a timer, so the page doesn't reload.
+- A **wishlist** with the current call and a confidence score per stock. It reuses a fresh full analysis when one exists, otherwise runs a cheap quick screen.
+- **Demo mode** is the default: visitors share a seeded demo account, with no login wall.
+
+**Result:** a product anyone can open and use, which also made the agent list data-driven.
+
+---
+
+## Phase 6: Guardrails, accounts and a read-only chatbot (`b4565c0`, `23eec56`)
+
+**Challenge.** Once strangers can use the app, every input is a possible attack: scripted sign-ups, password guessing, off-topic or crafted queries that trigger fetches and agent runs, and headlines written to instruct a model. A chatbot adds one more: users asking it to delete data, dump logs or export everything.
+
+### 6.1 Accounts
+- **Log in / Sign up** dialogs at the top right; demo mode remains the default.
+- **Human check:** an add/subtract sum drawn as a distorted picture (rotated, jittered characters, noise). The answer never appears as page text, label or alt text; it stays on the server and changes every attempt. It replaced a Google reCAPTCHA prototype, so no third-party service is needed.
+- **Login limits** in an `auth_attempts` table: an email locks after 5 failures for 15 minutes, an IP at 4× that, and sign-ups are capped per connection per hour.
+- **Email verification:** a 6-digit code stored only as a hash, with expiry, 5 tries and a resend cooldown. The verification row is written in the same transaction as the user.
+
+### 6.2 Untrusted input
+- **Listed stocks only:** search, `?symbol=` links and the portfolio form are checked against a `stock_listings` table before anything is fetched or an agent runs. "weather update" gets a clear reply and nothing else happens.
+- **Prompt-injection filter:** `prompt_guard` cleans every string at the one boundary where data enters an agent's context (invisible and bidirectional characters, chat-template tokens, markdown structure, length) and removes instruction-like text. Agents receive the data inside `<data>` tags marked untrusted, and upstream reports lose any `DECISION` line. On 394 real stored headlines it flagged none.
+
+### 6.3 The Ask chatbot: intent first, read-only
+- `understand()` classifies every message with **rules, not an LLM**, before anything runs. Injection attempts, writes, logs or stored data, bulk requests, stock tips, non-equity assets, off-topic questions, several stocks at once and history requests are refused with a reason.
+- Only a read-only question about **one** listed stock is answered, from **live** Yahoo Finance / Google News data. It never reads stored analyses, agent reports, cached news or logs. Downloads are one CSV row for the **last complete traded date**. BUY/SELL/HOLD is left to the full agent team on the Stock analysis page.
+- **Enforced by tests:** a test captures every SQL statement and asserts the only one is `SELECT … FROM stock_listings`; an AST test fails if the chat's data module imports anything that writes; about 45 refusal cases each fetch nothing.
+- **Found on live data:** Yahoo returns today's unfinished session with empty values, which showed `nan` prices; only complete bars are used now. A probe of ~40 phrasings found false matches ("will" → Williamson Magor, "idea" → IDEA); common words now count as stock codes only in capitals or next to a finance word.
+
+**Result:** tests 27 → 130, all offline. The guarantees are enforced in code and proven by tests.
 
 ---
 

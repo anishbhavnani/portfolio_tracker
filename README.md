@@ -15,7 +15,7 @@ A team of specialist **AI agents** researches a stock the way an analyst desk wo
 ![Tests](https://img.shields.io/badge/tests-130%20passing%2C%20offline-16a34a)
 ![Markets](https://img.shields.io/badge/markets-NSE%20%C2%B7%20BSE-f59e0b)
 
-[What's new](#whats-new-in-this-phase) · [Screenshots](#screenshots) · [What it demonstrates](#what-this-project-demonstrates) · [Architecture](#architecture) · [Challenges solved](#engineering-challenges-and-how-i-solved-them) · [Run it](#getting-started) · [Project journey](docs/PROJECT_JOURNEY.md)
+[Project phases](#project-phases) · [Screenshots](#screenshots) · [What it demonstrates](#what-this-project-demonstrates) · [Architecture](#architecture) · [Challenges solved](#engineering-challenges-and-how-i-solved-them) · [Run it](#getting-started) · [Project journey](docs/PROJECT_JOURNEY.md)
 
 </div>
 
@@ -34,27 +34,31 @@ A team of specialist **AI agents** researches a stock the way an analyst desk wo
 
 ---
 
-## What's new in this phase
+## Project phases
 
-**Phase 6: guardrails, accounts and a read-only chatbot** (branch `feature/phase-6-guardrails-chat`). Once strangers can use the app, every input is a possible attack. This phase decides what each request is *before* anything runs.
+The project grew in phases, each on its own branch or commits, so you can check out the code at any stage. The full story, with the problems found in each phase, is in **[docs/PROJECT_JOURNEY.md](docs/PROJECT_JOURNEY.md)**.
 
-| Area | What changed | Why |
+| Phase | Commits / branch | What was built | Improvement | Tests |
+|---|---|---|---|---|
+| **0. Baseline** | `740a739` | Five CrewAI agents in one sequential chain, all sharing one data blob and calling DB tools | Starting point: ~9,500 tokens of context per analysis, one failure broke the whole run | 5 |
+| **1. Engineering foundation** | `86c8500` | `CLAUDE.md` project guide, permission rules that keep `.env` out of AI sessions, `data/` created at start-up | Safe, fast AI-assisted development; first-run crash fixed | 5 |
+| **2. Multi-agent architecture** | `e91d199` | Parent agent, skill files with declared `inputs` and `depends_on`, parallel dependency waves, `VERDICT` / `DECISION {json}` contracts, fallback per agent, execution trace | Technical agent context **−85%**, fundamental **−72%**, risk **−48%**; tool round-trips unbounded → **zero**; 5 sequential calls → **2 parallel waves + parent** | 11 |
+| **3. Tooling and reliability** | `57988d9`, `b2f7dde` | CLI (`scripts/analyze.py`), Claude Code skills, a CA bundle with the Windows trusted roots | Scriptable, reproducible runs; HTTPS works behind antivirus and corporate proxies with verification still on | 12 |
+| **4. Grounding and explainability** | `7b9a55f` | Broker consensus agent (6th), deterministic price plan, peer review, supply chain, a source for every dataset, hardened login | Numbers from code, judgement from the model; implausible LLM prices rejected; total context **−35%** while sending more data | 24 |
+| **5. Product: Agentic Portfolio** | `fbd2769`, `a14bd41`, `93b8088` (PR #1) | Landing page, top menu, search across 2,663 NSE stocks plus BSE, live charts from 5 minutes to 5 years, wishlist with confidence scores, demo mode | A product anyone can try with no login; charts redraw without reloading the page | 27 |
+| **6. Guardrails, accounts and chat** | `feature/phase-6-guardrails-chat` | Log in / Sign up with a picture-only human check, login limits, email verification, listed-stock gate, prompt-injection filter, read-only **Ask** chatbot | Nothing runs for a query that isn't a listed stock; web text can't instruct an agent; the chatbot can't write, read logs or export history, and tests prove it | **130** |
+
+**Improvements so far, from Phase 0 to today**
+
+| Measure | Phase 0 | Today |
 |---|---|---|
-| 🔐 **Log in / Sign up** | Dialogs at the top right; demo mode stays the default | People can keep their own wishlist and portfolio without a login wall for visitors |
-| 🧮 **Human check** | An add/subtract sum drawn as a distorted picture, replacing Google reCAPTCHA. The answer never appears as page text, label or alt text, and changes every attempt | Stops scripted sign-ups and logins without a third-party service |
-| 🚦 **Login limits** | An email locks after 5 failures for 15 minutes, an IP after 4× that; sign-ups are capped per connection per hour | Brute-force and mass sign-up protection |
-| ✉️ **Email verification** | A 6-digit code after sign-up, stored only as a hash, with expiry, 5 tries and a resend cooldown | Confirms the person owns the email |
-| 🧭 **Listed stocks only** | Search, `?symbol=` links and the portfolio form are checked against a `stock_listings` table before anything is fetched or an agent runs | "weather update" gets a clear reply and nothing else happens |
-| 🛡️ **Prompt-injection filter** | Every headline and web string is cleaned and instruction-like text is removed before an agent sees it; agents get the data inside `<data>` tags marked untrusted | A headline can't instruct an agent. 0 false positives on 394 real headlines |
-| 💬 **Ask (chatbot)** | Intent is classified by rules first. Only a read-only question about **one** listed stock is answered, from **live** Yahoo Finance / Google News data. Downloads are one CSV row for the **last traded date** | No add/edit/delete, no logs or stored analyses, no full histories, no stock tips |
-| 🧪 **Tests** | 27 → **130**, all offline. Tests assert the chat runs only `SELECT … FROM stock_listings` and imports nothing that writes | The guarantees are enforced, not just intended |
-
-| | |
-|---|---|
-| **Log in:** the human-check sum exists only as a picture | **Sign up:** disclaimer, picture check, then an emailed code |
-| ![Log in dialog](docs/screenshots/08-login-human-check.png) | ![Sign up dialog](docs/screenshots/09-signup-dialog.png) |
-| **Ask:** answers about one stock; refuses writes and off-topic questions | **Stays on topic:** a query that isn't a listed stock goes no further |
-| ![Ask chatbot](docs/screenshots/10-ask-chatbot.png) | ![Not a listed stock](docs/screenshots/11-not-a-stock.png) |
+| Agents | 5 in one sequential chain | 6 specialists + 1 parent, in parallel waves |
+| Context sent to the sub-agents | ~9,500 tokens (one shared blob) | ~6,200 tokens (**−35%**), with more data |
+| Tool round-trips per agent | Unbounded | **Zero**: exactly one LLM call each |
+| Effect of one failing agent | The whole run fell back to rules | Only that agent falls back |
+| Untrusted input | Reached agents unchecked | Stock gate, prompt-injection filter, rule-based intent check |
+| Accounts | Basic login | Picture-only human check, lockouts, sign-up cap, email codes |
+| Tests (all offline) | 5 | **130** |
 
 ---
 
