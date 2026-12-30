@@ -12,10 +12,10 @@ A team of specialist **AI agents** researches a stock the way an analyst desk wo
 ![Streamlit](https://img.shields.io/badge/Streamlit-1.50%2B-FF4B4B?logo=streamlit&logoColor=white)
 ![CrewAI](https://img.shields.io/badge/CrewAI-multi--agent-7c3aed)
 ![LLM](https://img.shields.io/badge/LLM-OpenAI%20%C2%B7%20Gemini%20%C2%B7%20Claude%20%C2%B7%20Ollama-2563eb)
-![Tests](https://img.shields.io/badge/tests-27%20passing%2C%20offline-16a34a)
+![Tests](https://img.shields.io/badge/tests-130%20passing%2C%20offline-16a34a)
 ![Markets](https://img.shields.io/badge/markets-NSE%20%C2%B7%20BSE-f59e0b)
 
-[Screenshots](#screenshots) · [What it demonstrates](#what-this-project-demonstrates) · [Architecture](#architecture) · [Challenges solved](#engineering-challenges-and-how-i-solved-them) · [Run it](#getting-started) · [Project journey](docs/PROJECT_JOURNEY.md)
+[What's new](#whats-new-in-this-phase) · [Screenshots](#screenshots) · [What it demonstrates](#what-this-project-demonstrates) · [Architecture](#architecture) · [Challenges solved](#engineering-challenges-and-how-i-solved-them) · [Run it](#getting-started) · [Project journey](docs/PROJECT_JOURNEY.md)
 
 </div>
 
@@ -34,6 +34,30 @@ A team of specialist **AI agents** researches a stock the way an analyst desk wo
 
 ---
 
+## What's new in this phase
+
+**Phase 6: guardrails, accounts and a read-only chatbot** (branch `feature/phase-6-guardrails-chat`). Once strangers can use the app, every input is a possible attack. This phase decides what each request is *before* anything runs.
+
+| Area | What changed | Why |
+|---|---|---|
+| 🔐 **Log in / Sign up** | Dialogs at the top right; demo mode stays the default | People can keep their own wishlist and portfolio without a login wall for visitors |
+| 🧮 **Human check** | An add/subtract sum drawn as a distorted picture, replacing Google reCAPTCHA. The answer never appears as page text, label or alt text, and changes every attempt | Stops scripted sign-ups and logins without a third-party service |
+| 🚦 **Login limits** | An email locks after 5 failures for 15 minutes, an IP after 4× that; sign-ups are capped per connection per hour | Brute-force and mass sign-up protection |
+| ✉️ **Email verification** | A 6-digit code after sign-up, stored only as a hash, with expiry, 5 tries and a resend cooldown | Confirms the person owns the email |
+| 🧭 **Listed stocks only** | Search, `?symbol=` links and the portfolio form are checked against a `stock_listings` table before anything is fetched or an agent runs | "weather update" gets a clear reply and nothing else happens |
+| 🛡️ **Prompt-injection filter** | Every headline and web string is cleaned and instruction-like text is removed before an agent sees it; agents get the data inside `<data>` tags marked untrusted | A headline can't instruct an agent. 0 false positives on 394 real headlines |
+| 💬 **Ask (chatbot)** | Intent is classified by rules first. Only a read-only question about **one** listed stock is answered, from **live** Yahoo Finance / Google News data. Downloads are one CSV row for the **last traded date** | No add/edit/delete, no logs or stored analyses, no full histories, no stock tips |
+| 🧪 **Tests** | 27 → **130**, all offline. Tests assert the chat runs only `SELECT … FROM stock_listings` and imports nothing that writes | The guarantees are enforced, not just intended |
+
+| | |
+|---|---|
+| **Log in:** the human-check sum exists only as a picture | **Sign up:** disclaimer, picture check, then an emailed code |
+| ![Log in dialog](docs/screenshots/08-login-human-check.png) | ![Sign up dialog](docs/screenshots/09-signup-dialog.png) |
+| **Ask:** answers about one stock; refuses writes and off-topic questions | **Stays on topic:** a query that isn't a listed stock goes no further |
+| ![Ask chatbot](docs/screenshots/10-ask-chatbot.png) | ![Not a listed stock](docs/screenshots/11-not-a-stock.png) |
+
+---
+
 ## Screenshots
 
 | | |
@@ -44,6 +68,8 @@ A team of specialist **AI agents** researches a stock the way an analyst desk wo
 | ![Wishlist](docs/screenshots/04-wishlist.png) | ![Chart pop-up](docs/screenshots/05-chart-popup.png) |
 | **Portfolio:** decisions, 30-day targets and confidence for holdings | **How it works:** the agent plan, built live from the skill files |
 | ![Portfolio](docs/screenshots/06-portfolio.png) | ![How it works](docs/screenshots/07-how-it-works.png) |
+| **Ask:** read-only answers about one listed stock, from live data | **Log in:** human check drawn as a picture |
+| ![Ask chatbot](docs/screenshots/10-ask-chatbot.png) | ![Log in dialog](docs/screenshots/08-login-human-check.png) |
 
 ---
 
@@ -55,10 +81,11 @@ A team of specialist **AI agents** researches a stock the way an analyst desk wo
 | **LLM engineering** | Per-agent context slicing, valid-JSON trimming (never cut mid-object), structured `VERDICT:` / `DECISION: {json}` contracts, plausibility bounds on LLM-proposed prices, and per-agent timeouts and fallbacks. Works with OpenAI, Gemini, Anthropic or local Ollama. |
 | **Hallucination control** | The deterministic engine is the source of truth for numbers. News-parsed broker calls must name the company and have a plausible target, and are labelled *unverified*. Derived levels are labelled *derived*. Every dataset carries its provenance. |
 | **Data engineering** | One collection pass per stock covering prices, news in 6 categories, fundamentals, insider deals, broker ratings, peers and the supply chain. All of it is persisted to SQLite, with a shared analysis cache that has a TTL. |
-| **Product & UX** | A landing page that explains the product, a top menu, search across 2,663 NSE stocks plus BSE, auto-refreshing charts that redraw only the chart, a wishlist with confidence scores and chart pop-ups, and a demo mode with no login wall. |
+| **Product & UX** | A landing page that explains the product, a top menu, search across 2,663 NSE stocks plus BSE, auto-refreshing charts that redraw only the chart, a wishlist with confidence scores and chart pop-ups, a demo mode with no login wall, and Log in / Sign up dialogs in the top-right corner. |
 | **Reliability** | Graceful degradation everywhere: network, data-provider, LLM and notification failures fall back instead of crashing. One failing agent only affects itself. |
-| **Security** | Every HTML value is escaped, users see generic error messages while details go to server logs, passwords use pbkdf2, there is an optional human check on login, and secrets stay out of the repo. TLS verification is never disabled, even behind an antivirus proxy. |
-| **Testing** | 27 tests that need **no network and no LLM**. LLM paths are tested by monkeypatching the agent runner, and the UI is tested with Streamlit's `AppTest`. |
+| **Guardrails** | Intent is classified with rules before anything runs. Only listed NSE/BSE stocks reach the data layer or the agents, the chatbot is read-only and live-only, and agents have no tools and no database access, so even a successful injection has nothing to call. |
+| **Security** | Every HTML value is escaped, users see generic error messages while details go to server logs, passwords use pbkdf2, login and sign-up are guarded by an add/subtract question drawn as a distorted image (the sum never appears as page text), failed logins are rate-limited with a lock, new emails are verified with a one-time code, web text is filtered for prompt injection before it reaches an agent, and secrets stay out of the repo. TLS verification is never disabled, even behind an antivirus proxy. |
+| **Testing** | 130 tests that need **no network and no LLM**. LLM paths are tested by monkeypatching the agent runner, the UI is tested with Streamlit's `AppTest`, and guardrail tests prove what the chatbot *can't* do (no SQL writes, no forbidden imports, nothing fetched for a refused question). |
 | **AI-assisted development** | `CLAUDE.md` project guide, Claude Code skills (`/analyze-stock`, `/add-agent`), and permission rules that keep API keys out of AI sessions. |
 
 ---
@@ -75,8 +102,12 @@ A team of specialist **AI agents** researches a stock the way an analyst desk wo
 - 🌐 **Peer review & supply chain:** a call and confidence for each peer, and likely suppliers and customers, each with its basis.
 - 📰 **News in 6 categories:** stock, industry, geopolitical, peer, supplier/customer and cross-industry (e.g. AI boom → power, cooling, semiconductors).
 - 📚 **Data sources:** provider, query or link, fetch time and record count for every dataset.
-- 🔔 **Alerts** via Telegram or WhatsApp (when login is enabled).
-- 🧪 **Demo mode:** no login page, with a seeded wishlist and portfolio, ideal for showing the product.
+- 🔔 **Alerts** via Telegram or WhatsApp (for logged-in users).
+- 🔐 **Log in / Sign up** at the top right. Both ask a human-check sum shown only as a distorted picture; sign-up confirms the email with a 6-digit code; repeated failed logins lock the account for 15 minutes.
+- 🧭 **Stays on topic:** every search, stock link and portfolio add is checked against the stock list in the database. Anything that isn't a listed NSE/BSE stock ("weather update") gets a clear reply, and nothing is fetched or sent to the agents.
+- 💬 **Ask (chatbot):** read-only questions about one listed stock (price, key figures, technicals, news, last-traded-date CSV), answered from live source data. Every message is classified first; requests to add/edit/delete, list everything, see logs or stored analyses, or download full histories are refused.
+- 🛡️ **Prompt-injection filter:** headlines and other web text are cleaned, and instruction-like text is removed, before any agent sees it.
+- 🧪 **Demo mode:** no login wall; guests browse a shared, seeded wishlist and portfolio until they sign up. Ideal for showing the product.
 
 ---
 
@@ -142,6 +173,11 @@ The full phase-by-phase story, with commits, is in **[docs/PROJECT_JOURNEY.md](d
 | 9 | BSE blocks scripted downloads of its stock list | NSE's official list is bundled for instant search; BSE is reached through Yahoo symbol search | All NSE equities plus BSE, searchable |
 | 10 | Live charts reloading the whole page every few seconds | Streamlit **fragments** redraw only the chart, on a timer per time frame, and keep zoom (`uirevision`) | Smooth live updates |
 | 11 | Wishlist confidence needed a full analysis per stock | Reuse a fresh cached analysis, else a cheap **quick screen** (technicals 60% + broker 40%, confidence capped at 80%) | 8 stocks scored in under a minute, then cached for 30 min |
+| 12 | News headlines go straight into agent prompts, so a headline could carry instructions | `prompt_guard` cleans every string at the one boundary where data enters a context; untrusted-data note and `<data>` tags; upstream reports lose DECISION lines | 0 false positives on 394 real headlines |
+| 13 | Any text ("weather update", a crafted `?symbol=`) could trigger fetches and agent runs | Every query is checked against the `stock_listings` table first; names and codes use bound parameters | Nothing runs for a query that isn't a listed stock |
+| 14 | A chatbot could be talked into deleting data, dumping logs or exporting history | Rule-based intent classification before any tool; read-only tools with no DB imports; downloads limited to the last traded date | Tests prove the only SQL is `SELECT … FROM stock_listings` |
+| 15 | Yahoo returns today's unfinished session with empty values | Use only complete bars, so answers show the last complete session | No `nan` prices or crashes on live data |
+| 16 | Bots and brute force once sign-up is open | Picture-only sum, per-email and per-IP locks, sign-up cap, hashed email codes | Limits enforced in the database, tested offline |
 
 ### Measured impact (context sent to the LLM, live RELIANCE.NS run)
 
@@ -152,7 +188,7 @@ The full phase-by-phase story, with commits, is in **[docs/PROJECT_JOURNEY.md](d
 | Risk | ~1,900 tok | **~990 tok (−48%)** |
 | All sub-agents | ~9,500 tok (5 agents) | **~6,200 tok (−35%), more data** |
 
-Tool round-trips went from unbounded to **zero** (each agent makes exactly one LLM call), and tests grew from 5 to **27**. These figures measure input context, not billed tokens. See the [journey](docs/PROJECT_JOURNEY.md) for the method and its limits.
+Tool round-trips went from unbounded to **zero** (each agent makes exactly one LLM call), and tests grew from 5 to **130**. These figures measure input context, not billed tokens. See the [journey](docs/PROJECT_JOURNEY.md) for the method and its limits.
 
 ---
 
@@ -168,6 +204,7 @@ Tool round-trips went from unbounded to **zero** (each agent makes exactly one L
 | Storage | SQLAlchemy + SQLite (users, portfolio, wishlist, prices, news, insider deals, fundamentals, analyses, notifications) |
 | Charts | Plotly (candlestick, line, volume, SMA overlays, score breakdown), Graphviz agent diagram |
 | Alerts | Telegram Bot API, Twilio WhatsApp (or a `wa.me` link) |
+| Security | Pillow (picture human check), pbkdf2, SMTP email codes, rule-based intent classification and prompt-injection filtering |
 | Quality | pytest + Streamlit `AppTest`, all offline; Claude Code project guide and skills |
 
 ---
@@ -186,7 +223,7 @@ python -m streamlit run app.py                       # Windows: run.bat
 Open the app at the site root (`http://localhost:8501/`). In demo mode it opens on the landing page with a seeded wishlist and portfolio. Click **Run multi-agent analysis** on a stock page to populate its decision; results are reused for 6 hours.
 
 ```bash
-python -m pytest tests -v                            # 27 tests, no network or LLM needed
+python -m pytest tests -v                            # 130 tests, no network or LLM needed
 python scripts/analyze.py RELIANCE.NS [--llm] [--force] [--json] [--reports]   # run the pipeline from the CLI
 python scripts/update_listings.py                    # refresh the NSE stock list used by search
 ```
@@ -197,14 +234,17 @@ python scripts/update_listings.py                    # refresh the NSE stock lis
 |---|---|
 | `OPENAI_API_KEY` / `GOOGLE_API_KEY` / `GEMINI_API_KEY` / `ANTHROPIC_API_KEY` | LLM key for the agents (any one; optional) |
 | `LLM_MODEL` | e.g. `gpt-4o-mini`, `gemini/gemini-1.5-flash`, `anthropic/…`, `ollama/llama3.1` |
-| `REQUIRE_LOGIN` | `false` (default) = demo mode with no login page; `true` = email/password login with a human check |
-| `ALLOW_SIGNUP` | Show "Create account" when login is required (default `false`) |
+| `REQUIRE_LOGIN` | `false` (default) = demo mode: guests use a shared account, Log in / Sign up at the top right; `true` = login page first |
+| `ALLOW_SIGNUP` | Allow creating accounts (Sign up button / "Create account" tab; default `true`) |
+| `LOGIN_MAX_FAILURES`, `LOGIN_LOCK_MINUTES`, `SIGNUP_MAX_PER_HOUR` | Brute-force limits (defaults 5 failures → 15-minute lock; 5 sign-ups per connection per hour) |
+| `EMAIL_VERIFICATION`, `VERIFY_CODE_MINUTES` | Confirm new emails with a 6-digit code (default on, 15 minutes) |
+| `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASSWORD`, `SMTP_FROM`, `SMTP_SSL` | Email delivery for the codes. Without `SMTP_HOST` the code is written to the server log (local development) |
 | `DATABASE_URL` | SQLAlchemy URL (default `sqlite:///data/stocks.db`) |
 | `ANALYSIS_TTL_HOURS` | How long an analysis is reused across visitors (default 6) |
 | `AGENT_TIMEOUT_SECONDS` | Max seconds per wave before slow agents fall back to rules (default 180) |
 | `APP_SECRET` | Session secret; change in production |
 | `USE_SYSTEM_CERTS` | Trust Windows root certificates too (default on); `0` = certifi only |
-| `TELEGRAM_BOT_TOKEN`, `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN`, `TWILIO_WHATSAPP_FROM` | Alerts (used when login is enabled) |
+| `TELEGRAM_BOT_TOKEN`, `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN`, `TWILIO_WHATSAPP_FROM` | Alerts (sent for logged-in users) |
 
 ---
 
@@ -229,12 +269,16 @@ portfolio_tracker/
 │   ├── market_data.py       # Symbol resolution, 1-year history, live chart ranges (5 min → 5 years)
 │   ├── stock_search.py      # NSE list search + Yahoo search for NSE/BSE
 │   ├── demo.py              # Demo mode: shared visitor account, seeded wishlist + portfolio
+│   ├── chatbot.py · chat_tools.py   # Ask page: intent first (rules), read-only live tools for one stock
+│   ├── prompt_guard.py      # Cleans web text and removes instruction-like text before agents see it
+│   ├── human_check.py       # Add/subtract question drawn as a distorted picture
+│   ├── email_verify.py · email_service.py   # 6-digit email code after sign-up; SMTP or server log
 │   ├── broker_service.py · price_plan.py · peer_review.py · supply_chain.py
 │   ├── news_service.py · sentiment.py · fundamentals.py · insider_service.py · technical_analysis.py
 │   └── notifications.py     # Telegram / WhatsApp
-├── db/                      # SQLAlchemy models (incl. WishlistItem), session, pbkdf2 auth
+├── db/                      # SQLAlchemy models (wishlist, stock listings, auth attempts, email codes), session, pbkdf2 auth + login limits
 ├── scripts/                 # analyze.py (CLI), update_listings.py (refresh NSE list)
-├── tests/                   # Offline tests: indicators, agents, waves, LLM stubs, charts, search, login, demo mode
+├── tests/                   # Offline tests: indicators, agents, waves, LLM stubs, charts, search, login limits, email codes, guardrails, chatbot, demo mode
 ├── docs/                    # PROJECT_JOURNEY.md, screenshots/
 └── .claude/                 # Claude Code skills (/analyze-stock, /add-agent) and permission rules
 ```
@@ -253,7 +297,7 @@ Adding an agent takes a new `SKILL.md`, a rule-based function in `deterministic.
 
 ## Keywords
 
-`agentic-ai` · `multi-agent-system` · `ai-agents` · `llm-agents` · `crewai` · `agent-orchestration` · `parent-agent` · `sub-agents` · `skill-based-agents` · `llm` · `generative-ai` · `openai` · `gemini` · `claude` · `anthropic` · `ollama` · `hallucination-mitigation` · `structured-output` · `prompt-engineering` · `stock-analysis` · `stock-market` · `indian-stock-market` · `nse` · `bse` · `nifty` · `sensex` · `fintech` · `algorithmic-trading` · `technical-analysis` · `fundamental-analysis` · `sentiment-analysis` · `financial-news` · `broker-consensus` · `portfolio-tracker` · `stock-screener` · `watchlist` · `candlestick-chart` · `streamlit` · `python` · `yfinance` · `plotly` · `sqlalchemy` · `sqlite` · `pytest`
+`agentic-ai` · `multi-agent-system` · `ai-agents` · `llm-agents` · `crewai` · `agent-orchestration` · `parent-agent` · `sub-agents` · `skill-based-agents` · `llm` · `generative-ai` · `openai` · `gemini` · `claude` · `anthropic` · `ollama` · `hallucination-mitigation` · `prompt-injection` · `llm-guardrails` · `ai-safety` · `chatbot` · `intent-classification` · `structured-output` · `prompt-engineering` · `stock-analysis` · `stock-market` · `indian-stock-market` · `nse` · `bse` · `nifty` · `sensex` · `fintech` · `algorithmic-trading` · `technical-analysis` · `fundamental-analysis` · `sentiment-analysis` · `financial-news` · `broker-consensus` · `portfolio-tracker` · `stock-screener` · `watchlist` · `candlestick-chart` · `streamlit` · `python` · `yfinance` · `plotly` · `sqlalchemy` · `sqlite` · `pytest`
 
 ---
 
