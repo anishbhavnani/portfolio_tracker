@@ -1,4 +1,5 @@
-"""Refresh assets/nse_equities.csv from NSE's official list of listed equities (EQUITY_L.csv).
+"""Refresh assets/nse_equities.csv from NSE's official list of listed equities (EQUITY_L.csv), then add new
+listings to the stock_listings table (the app also does that at start-up).
 
 Usage:  python scripts/update_listings.py        (needs network; run from the repo root)
 """
@@ -24,6 +25,10 @@ def main():
         for x in sorted(rows, key=lambda x: x["SYMBOL"]):
             w.writerow([x["SYMBOL"], x["NAME OF COMPANY"], x["SERIES"], x["ISIN NUMBER"]])
     print(f"Wrote {len(rows)} NSE listings to {LISTINGS_CSV}")
+    from db.database import init_db
+    from services.stock_search import sync_listings
+    init_db()
+    print(f"Added {sync_listings()} new listings to the stock_listings table")
 
 
 if __name__ == "__main__":

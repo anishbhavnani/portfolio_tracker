@@ -7,3 +7,4 @@ feedparser>=6.0
 SQLAlchemy>=2.0
 python-dotenv>=1.0
 requests>=2.31
+pillow>=10.1  # human-check picture (also a Streamlit dependency)

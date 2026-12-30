@@ -42,6 +42,43 @@ class WishlistItem(Base):
     added_at = Column(DateTime(timezone=True), default=utcnow)
 
 
+class StockListing(Base):
+    """Listed Indian equities the app accepts. Seeded from assets/nse_equities.csv (NSE); BSE stocks are added when
+    Yahoo search finds them. Every search, stock page and portfolio add is checked against this table first."""
+    __tablename__ = "stock_listings"
+    id = Column(Integer, primary_key=True)
+    symbol = Column(String(32), unique=True, nullable=False, index=True)  # Yahoo form, e.g. RELIANCE.NS / 500325.BO
+    code = Column(String(32), nullable=False, index=True)                 # trading code, e.g. RELIANCE
+    name = Column(String(255), nullable=False, default="")
+    exchange = Column(String(8), nullable=False, default="NSE")           # NSE | BSE
+    isin = Column(String(16), default="")
+    source = Column(String(16), default="nse_list")                       # nse_list | yahoo
+
+
+class EmailVerification(Base):
+    """Pending / done email verification for accounts created by sign-up. No row = account made before verification
+    existed (or the demo account): treated as verified. Only a hash of the code is stored. Times are naive UTC."""
+    __tablename__ = "email_verifications"
+    id = Column(Integer, primary_key=True)
+    user_id = Column(Integer, ForeignKey("users.id"), unique=True, nullable=False, index=True)
+    code_hash = Column(String(64), default="")
+    expires_at = Column(DateTime)
+    sent_at = Column(DateTime)
+    attempts = Column(Integer, default=0)       # wrong codes entered for the current code
+    verified_at = Column(DateTime)
+
+
+class AuthAttempt(Base):
+    """Login / sign-up attempts, for rate limiting (see db/auth.py). Times are naive UTC (SQLite drops time zones)."""
+    __tablename__ = "auth_attempts"
+    id = Column(Integer, primary_key=True)
+    kind = Column(String(16), nullable=False, index=True)   # login | signup
+    email = Column(String(255), default="", index=True)
+    ip = Column(String(64), default="", index=True)
+    ok = Column(Integer, default=0)                          # 1 = succeeded
+    created_at = Column(DateTime, nullable=False, index=True)
+
+
 class PriceHistory(Base):
     __tablename__ = "price_history"
     __table_args__ = (UniqueConstraint("symbol", "trade_date", name="uq_sym_date"),)
